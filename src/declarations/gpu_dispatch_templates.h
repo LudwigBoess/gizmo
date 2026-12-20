@@ -25,6 +25,9 @@
 #include <utility>
 #include <type_traits>
 #include <memory>
+#if defined(KOKKOS_ENABLE_SYCL)
+#include <level_zero/ze_api.h>   /* timestamp wrap period of the timed events */
+#endif
 #include "gpu_error_check.h"
 
 template<typename F>
@@ -341,12 +344,31 @@ struct GizmoGpuEvent {
     }
     void destroy() {event.reset();}
     static int error_pending() {return 0;}
+    /* Profiling-tag timestamps are the device's kernel timestamp counter in nanoseconds, kept to the counter's valid
+       bits, so they wrap (on PVC 32 bits at 12.5 MHz: every 343.6 s).  The wrap period in nanoseconds, read once from
+       Level Zero; 0 where it is not known (another backend), and then a pair across a wrap reads as refused. */
+    static uint64_t timestamp_wrap_ns() {
+        static const uint64_t wrap = [] {
+            try {
+                const sycl::device dev = Kokkos::DefaultExecutionSpace().sycl_queue().get_device();
+                if(dev.get_backend() != sycl::backend::ext_oneapi_level_zero) {return (uint64_t) 0;}
+                ze_device_properties_t p = {};
+                p.stype = ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES_1_2;   /* timerResolution in cycles per second */
+                if(zeDeviceGetProperties(sycl::get_native<sycl::backend::ext_oneapi_level_zero>(dev), &p) != ZE_RESULT_SUCCESS ||
+                   p.timerResolution == 0 || p.kernelTimestampValidBits == 0 || p.kernelTimestampValidBits >= 64) {return (uint64_t) 0;}
+                return (uint64_t) ((double)(1ull << p.kernelTimestampValidBits) * 1.0e9 / (double) p.timerResolution + 0.5);
+            } catch(const sycl::exception &) {return (uint64_t) 0;}
+        }();
+        return wrap;
+    }
     static double elapsed_seconds(const GizmoGpuEvent &start, const GizmoGpuEvent &stop) {
         if(!start.event || !stop.event) {return -1.0;}
         try {
             const uint64_t t0 = start.event->get_profiling_info<sycl::info::event_profiling::command_end>();
             const uint64_t t1 = stop.event->get_profiling_info<sycl::info::event_profiling::command_end>();
-            return 1.0e-9 * (double)(t1 - t0);
+            if(t1 >= t0) {return 1.0e-9 * (double)(t1 - t0);}
+            const uint64_t wrap = timestamp_wrap_ns();
+            return (wrap > t0) ? 1.0e-9 * (double)(wrap - t0 + t1) : -1.0;   /* the counter wrapped once between the two */
         } catch(const sycl::exception &) {return -1.0;}
     }
 #else

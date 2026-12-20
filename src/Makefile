@@ -419,7 +419,7 @@ KOKKOS_CPPFLAGS = -I$(AURORA_KOKKOS_SYCL_DIR)/include
 KOKKOS_SYCL_FLAGS = -fsycl -fno-sycl-id-queries-fit-in-int -fsycl-dead-args-optimization -DDESUL_SYCL_DEVICE_GLOBAL_SUPPORTED
 KOKKOS_CXXFLAGS = $(KOKKOS_SYCL_FLAGS) -fsycl-unnamed-lambda -fno-sycl-rdc -fsycl-targets=spir64_gen -Xsycl-target-backend "-device 12.60.7"
 KOKKOS_LDFLAGS  = -L$(AURORA_KOKKOS_SYCL_DIR)/lib64 -Wl,-rpath,$(AURORA_KOKKOS_SYCL_DIR)/lib64
-KOKKOS_LIBS     = -lkokkoscore -lkokkoscontainers -ldl
+KOKKOS_LIBS     = -lkokkoscore -lkokkoscontainers -ldl -lze_loader   # Level Zero: device timestamp properties (timing breakdown)
 GPU_CXX     = mpicxx -std=c++20
 GPU_CFLAGS  = $(KOKKOS_CPPFLAGS) $(KOKKOS_CXXFLAGS)
 GPU_LDFLAGS = $(KOKKOS_SYCL_FLAGS) $(KOKKOS_LDFLAGS)
