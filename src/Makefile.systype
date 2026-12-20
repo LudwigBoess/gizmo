@@ -24,3 +24,5 @@ SYSTYPE="MacBookCellar_Kokkos"
 #SYSTYPE="Lonestar6_CPU"  # TACC, same source dispatched to the Kokkos OpenMP backend
 #SYSTYPE="Horizon_GPU"     # TACC Horizon GB nodes, GB200 via the Kokkos CUDA backend (Kokkos built per user: see Makefile)
 #SYSTYPE="Horizon_CPU"     # TACC Horizon, same source dispatched to the Kokkos OpenMP backend
+#SYSTYPE="Aurora"         # ALCF, Intel PVC via the Kokkos SYCL backend (Kokkos built per user: see Makefile)
+#SYSTYPE="Aurora_CPU"     # ALCF, same source dispatched to the Kokkos OpenMP backend

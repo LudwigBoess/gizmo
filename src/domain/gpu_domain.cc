@@ -270,7 +270,7 @@ int gpu_domain_peano_keys(peanokey *key_out, int n)
 {
     if(!key_out || !gpu_domain_takes(n)) {return 0;}
     DdBusyGuard busy;
-    peanokey *keys = (peanokey *) dd_buf_reserve(g_bulk, (size_t) n * sizeof(peanokey), "gpu_domain_bulk");
+    gpu_peanokey *keys = (gpu_peanokey *) dd_buf_reserve(g_bulk, (size_t) n * sizeof(peanokey), "gpu_domain_bulk");
     if(!keys) {return 0;}
     const struct particle_data *pp = P;
     const double c0 = DomainCorner[0], c1 = DomainCorner[1], c2 = DomainCorner[2], len = DomainLen;

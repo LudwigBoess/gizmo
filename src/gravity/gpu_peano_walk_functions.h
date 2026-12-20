@@ -33,6 +33,41 @@
 #include "../declarations/allvars.h"   /* topnode_data definition */
 #include "gpu_morton_functions.h"      /* Morton128 */
 
+/* The Peano-Hilbert key as device code forms and walks it. Everywhere but SYCL this is peanokey itself.
+ * SYCL device code has no 128-bit integer, so for 128-bit keys (BITS_PER_DIMENSION > 21) it is two
+ * 64-bit words laid out as x86-64 stores peanokey (low word first), so an array of either type holds
+ * the same bytes, with the operations the device paths use. Keys are non-negative and below 2^126,
+ * where these unsigned operations agree with peanokey's signed ones. */
+#if defined(SYCL_LANGUAGE_VERSION) && (BITS_PER_DIMENSION > 21)
+struct alignas(16) gpu_peanokey
+{
+    uint64_t lo, hi;
+    gpu_peanokey() = default;
+    KOKKOS_INLINE_FUNCTION gpu_peanokey(uint64_t value) : lo(value), hi(0) {}
+    KOKKOS_INLINE_FUNCTION static gpu_peanokey from_words(uint64_t low, uint64_t high) {gpu_peanokey k; k.lo = low; k.hi = high; return k;}
+    KOKKOS_INLINE_FUNCTION gpu_peanokey operator<<(int s) const {
+        if(s == 0) {return *this;}
+        if(s >= 64) {return from_words(0, lo << (s - 64));}
+        return from_words(lo << s, (hi << s) | (lo >> (64 - s)));
+    }
+    KOKKOS_INLINE_FUNCTION gpu_peanokey operator>>(int s) const {
+        if(s == 0) {return *this;}
+        if(s >= 64) {return from_words(hi >> (s - 64), 0);}
+        return from_words((lo >> s) | (hi << (64 - s)), hi >> s);
+    }
+    KOKKOS_INLINE_FUNCTION gpu_peanokey operator|(const gpu_peanokey &o) const {return from_words(lo | o.lo, hi | o.hi);}
+    KOKKOS_INLINE_FUNCTION gpu_peanokey operator&(const gpu_peanokey &o) const {return from_words(lo & o.lo, hi & o.hi);}
+    KOKKOS_INLINE_FUNCTION gpu_peanokey &operator>>=(int s) {*this = *this >> s; return *this;}
+    KOKKOS_INLINE_FUNCTION explicit operator int() const {return (int) lo;}
+};
+#if !defined(__SYCL_DEVICE_ONLY__)
+static_assert(sizeof(gpu_peanokey) == sizeof(peanokey) && alignof(gpu_peanokey) == alignof(peanokey),
+              "gpu_peanokey must have peanokey's layout: device kernels store keys into peanokey arrays");
+#endif
+#else
+typedef peanokey gpu_peanokey;
+#endif
+
 /* ----------------------- Peano-Hilbert lookup tables ---------------------- */
 /* Replicated verbatim from system/peano.cc.
  *
@@ -55,7 +90,7 @@
  *
  * Output Morton is returned as Morton128 (lexicographic-equivalent to the
  * full 126-bit code, see gpu_morton_functions.h). */
-KOKKOS_INLINE_FUNCTION peanokey gpu_peano_and_morton_key(uint64_t  x,
+KOKKOS_INLINE_FUNCTION gpu_peanokey gpu_peano_and_morton_key(uint64_t  x,
                                                          uint64_t  y,
                                                          uint64_t  z,
                                                          int       bits,
@@ -178,14 +213,14 @@ KOKKOS_INLINE_FUNCTION peanokey gpu_peano_and_morton_key(uint64_t  x,
     /* Peano-Hilbert key: bit-by-bit with rotation lookup, mirroring
      * system/peano.cc:331 exactly.  Iterates from highest input bit down. */
     unsigned char rotation = 0;
-    peanokey      key      = 0;
+    gpu_peanokey  key      = 0;
     for(int b = bits - 1; b >= 0; b--) {
         uint64_t mb = ((uint64_t)1) << b;
         unsigned char pix = (unsigned char)(((x & mb) ? 4 : 0)
                                           | ((y & mb) ? 2 : 0)
                                           | ((z & mb) ? 1 : 0));
-        key = (peanokey)(key << 3);
-        key = (peanokey)(key | (peanokey)subpix[rotation][pix]);
+        key = (gpu_peanokey)(key << 3);
+        key = (gpu_peanokey)(key | (gpu_peanokey)subpix[rotation][pix]);
         rotation = rottable[rotation][pix];
     }
     return key;
@@ -210,10 +245,10 @@ KOKKOS_INLINE_FUNCTION peanokey gpu_peano_and_morton_key(uint64_t  x,
  * (domain_toptree_leaf, ghost_toptree_leaf) have always used the field form; this is the same
  * algorithm, and it drops a 128-bit division from a per-particle device path. */
 KOKKOS_INLINE_FUNCTION int gpu_topleaf_for_key(const struct topnode_data *tn,
-                                               peanokey                   key)
+                                               gpu_peanokey               key)
 {
-    int      no    = 0;
-    peanokey mask  = ((peanokey)7) << (3 * (BITS_PER_DIMENSION - 1));
+    int          no    = 0;
+    gpu_peanokey mask  = ((gpu_peanokey)7) << (3 * (BITS_PER_DIMENSION - 1));
     int      shift = 3 * (BITS_PER_DIMENSION - 1);
     while(tn[no].Daughter >= 0) {
         no = tn[no].Daughter + (int)((key & mask) >> shift);

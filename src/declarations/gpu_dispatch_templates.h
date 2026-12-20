@@ -24,6 +24,7 @@
 #include <stdexcept>
 #include <utility>
 #include <type_traits>
+#include <memory>
 #include "gpu_error_check.h"
 
 template<typename F>
@@ -252,7 +253,7 @@ inline constexpr bool gizmo_gpu_default_space_is_host()
  * runtime refused).  error_pending() says whether the runtime holds an error it has not yet reported, without clearing it:
  * the timing code never clears an error, it stops the run on any failure of its own calls.
  *
- * This is the one place GIZMO calls the CUDA / HIP runtime directly: Kokkos has no portable query of whether an
+ * This is the one place GIZMO calls the CUDA / HIP / SYCL runtime directly: Kokkos has no portable query of whether an
  * instance's work has finished, only a blocking fence.  It covers completion and that optional timing --
  * allocation, copies and kernels still go through Kokkos.  Host backends run every launch to completion
  * before it returns, so there an event is always COMPLETE. */
@@ -308,6 +309,45 @@ struct GizmoGpuEvent {
     static int error_pending() {return hipPeekAtLastError() != hipSuccess;}
     static double elapsed_seconds(const GizmoGpuEvent &start, const GizmoGpuEvent &stop) {
         float ms = 0; return (hipEventElapsedTime(&ms, start.event, stop.event) == hipSuccess) ? 1.0e-3 * ms : -1.0;
+    }
+#elif defined(KOKKOS_ENABLE_SYCL)
+    /* A barrier marks the point in the instance's in-order queue; a timed event is a profiling tag
+       instead, which carries a device timestamp although Kokkos makes its queues without profiling.
+       Held through a shared pointer, so an event in static storage touches no SYCL object before main
+       and a copy shares the handle as a CUDA/HIP event handle would. SYCL reports device faults as
+       exceptions from the queue rather than as a pending error, so error_pending() has nothing to read. */
+    std::shared_ptr<sycl::event> event;
+    int timed = 0;
+    int create() {timed = 0; return 0;}
+    int create_timed() {timed = 1; return 0;}
+    int record(const Kokkos::DefaultExecutionSpace &space) {
+        try {
+            sycl::queue q = space.sycl_queue();
+            event = std::make_shared<sycl::event>(timed ? sycl::ext::oneapi::experimental::submit_profiling_tag(q)
+                                                        : q.ext_oneapi_submit_barrier());
+            return 0;
+        } catch(const sycl::exception &) {return 1;}
+    }
+    int query() const {
+        if(!event) {return GIZMO_GPU_EVENT_COMPLETE;}
+        try {
+            return (event->get_info<sycl::info::event::command_execution_status>() == sycl::info::event_command_status::complete)
+                   ? GIZMO_GPU_EVENT_COMPLETE : GIZMO_GPU_EVENT_NOT_READY;
+        } catch(const sycl::exception &) {return GIZMO_GPU_EVENT_ERROR;}
+    }
+    int synchronize() const {
+        if(!event) {return 0;}
+        try {event->wait_and_throw(); return 0;} catch(const std::exception &) {return 1;}   /* Kokkos's queue handler rethrows device errors as std::runtime_error */
+    }
+    void destroy() {event.reset();}
+    static int error_pending() {return 0;}
+    static double elapsed_seconds(const GizmoGpuEvent &start, const GizmoGpuEvent &stop) {
+        if(!start.event || !stop.event) {return -1.0;}
+        try {
+            const uint64_t t0 = start.event->get_profiling_info<sycl::info::event_profiling::command_end>();
+            const uint64_t t1 = stop.event->get_profiling_info<sycl::info::event_profiling::command_end>();
+            return 1.0e-9 * (double)(t1 - t0);
+        } catch(const sycl::exception &) {return -1.0;}
     }
 #else
     int create() {return 0;}

@@ -18,11 +18,11 @@
    repeated verbatim from macros.h. The GPU-compiler fallback must be
    host+device: a host-only `inline` here would be re-declared host+device once
    Kokkos redefines the macro, which clang rejects. */
-#if (defined(__CUDACC__) || defined(__HIPCC__)) && !defined(GIZMO_GPU_COMPILER)
+#if (defined(__CUDACC__) || defined(__HIPCC__) || defined(SYCL_LANGUAGE_VERSION)) && !defined(GIZMO_GPU_COMPILER)
 #define GIZMO_GPU_COMPILER
 #endif
 #ifndef KOKKOS_INLINE_FUNCTION
-#if defined(GIZMO_GPU_COMPILER)
+#if defined(GIZMO_GPU_COMPILER) && !defined(SYCL_LANGUAGE_VERSION)
 #define KOKKOS_INLINE_FUNCTION __host__ __device__ inline
 #else
 #define KOKKOS_INLINE_FUNCTION inline

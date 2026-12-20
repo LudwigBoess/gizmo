@@ -27,8 +27,15 @@
 [[noreturn]] void gizmo_fatal_fast_exit(int code, const char *reason_static);
 
 /* Install fatal-signal handlers (SIGABRT/SEGV/BUS/FPE/ILL/TERM). Call once, right
- * after MPI_Comm_rank sets ThisTask and BEFORE Kokkos/CUDA init. */
+ * after MPI_Comm_rank sets ThisTask and BEFORE Kokkos/CUDA init. Where the device
+ * runtime migrates shared memory by catching host page faults (see below), the SIGSEGV
+ * handler first hands the fault to the handler it replaced. */
 void gizmo_install_fatal_signal_handlers(void);
+/* 1 when the device runtime brings shared (managed) memory back to the host by catching the host's
+ * page faults: Intel GPUs through Level Zero map device-resident shared pages inaccessible on the host
+ * and migrate a page in their own SIGSEGV handler at its first host touch. Defined in cooling/cooling.cc
+ * (which owns the Kokkos lifecycle); 0 for CUDA, HIP and host builds. */
+int gizmo_gpu_runtime_migrates_on_host_faults(void);
 
 /* Route MPI-reported errors to fail-fast instead of MPI's default abort (which
  * can wedge). gizmo_install_mpi_error_handler() covers MPI_COMM_WORLD +

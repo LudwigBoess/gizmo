@@ -2791,7 +2791,7 @@ KOKKOS_INLINE_FUNCTION int rt_get_lum_band_stellarpopulation(int i, int mode, do
 #ifdef GALSF_RESOLVEDISM /* single stars: band luminosities from the stellar tables at the drawn mass, birth metallicity and age (pfhopkins/gizmo#69) */
     {
         if(pp[i].StarIdx <= 0) {return 0;} // no record: no source
-#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
+#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__) || defined(__SYCL_DEVICE_ONLY__)
         const StellarTablesView T = All.StellarTablesDev;
 #else
         const StellarTablesView T = stellar_tables_host_view();

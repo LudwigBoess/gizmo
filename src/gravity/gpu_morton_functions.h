@@ -128,6 +128,8 @@ KOKKOS_INLINE_FUNCTION int gpu_morton_clz64(uint64_t x) {
     if(x == 0) {return 64;}
 #if defined(__CUDA_ARCH__) || __HIP_DEVICE_COMPILE__
     return __clzll((unsigned long long)x);
+#elif defined(__SYCL_DEVICE_ONLY__)
+    return __builtin_clzll((unsigned long long)x);
 #else
     int n = 0;
     if((x & 0xFFFFFFFF00000000ull) == 0) {n += 32; x <<= 32;}

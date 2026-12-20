@@ -813,7 +813,7 @@ KOKKOS_INLINE_FUNCTION double grav_stellar_effective_radius(double r_stored, dou
     return r_loc;
 }
 
-#if defined(__HIP_DEVICE_COMPILE__) || defined(__CUDA_ARCH__)
+#if defined(__HIP_DEVICE_COMPILE__) || defined(__CUDA_ARCH__) || defined(__SYCL_DEVICE_ONLY__)
 #define GIZMO_STELLAR_NOINLINE __attribute__((noinline))
 #else
 #define GIZMO_STELLAR_NOINLINE

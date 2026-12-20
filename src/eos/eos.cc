@@ -85,8 +85,9 @@
 /* HD (not host-only): these eos_functions.h symbols are also called from device
  * kernels, and clang rejects an HD proto.h decl re-declared host-only here (nvcc
  * merged silently). Same pattern cooling.cc uses.
- * Non-GPU builds keep the plain host strong symbol. */
-#define KOKKOS_INLINE_FUNCTION __host__ __device__
+ * Non-GPU builds keep the plain host strong symbol. GIZMO_GPU_FUNCTION is that
+ * annotation, empty under SYCL. */
+#define KOKKOS_INLINE_FUNCTION GIZMO_GPU_FUNCTION
 #else
 #define KOKKOS_INLINE_FUNCTION
 #endif

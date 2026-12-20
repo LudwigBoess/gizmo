@@ -50,6 +50,8 @@ static inline int gizmo_gpu_check_last_error(const char *tag, int N, int batch_s
     hipError_t err = hipGetLastError();
     if(err != hipSuccess) { have_rt_err = 1; rt_msg = hipGetErrorString(err); }
 #endif
+    /* SYCL keeps no pollable last error: a device fault surfaces as an exception from the queue,
+       thrown by the fence that precedes this check. */
     if(have_sentinel || have_rt_err) {
         char reason[512];
         snprintf(reason, sizeof(reason),

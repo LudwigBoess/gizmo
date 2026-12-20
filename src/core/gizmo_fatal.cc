@@ -70,9 +70,42 @@ static void as_append_hex(char *buf, int cap, int *pos, unsigned long v)
 
 /* --- fatal signal handler -------------------------------------------------- */
 
+/* The SIGSEGV disposition this handler replaced, when the device runtime migrates shared memory by
+ * catching host page faults (gizmo_gpu_runtime_migrates_on_host_faults): Aurora's GPU-aware MPI
+ * initializes that runtime inside MPI_Init, before these handlers are installed, so the runtime's own
+ * handler is the one replaced, and every host touch of a device-resident shared page arrives here. */
+static int g_chain_segv = 0;
+static struct sigaction g_prev_segv;
+
+static void gizmo_fatal_signal_handler(int sig, siginfo_t *info, void *ucontext);
+
+/* Hand a SIGSEGV to the replaced handler. Returns 1 if the fault was resolved there and the access may
+ * be retried: the runtime migrated the page and left this handler installed. A runtime that does not
+ * own the address calls its own predecessor, which for the default disposition reinstalls that
+ * disposition; seeing it, the fault is fatal here. The runtime re-protects shared pages at every kernel
+ * submission, so one address legitimately faults again and again; only an implausibly long run of
+ * consecutive faults at one address on one thread is taken as a predecessor that resolves nothing. */
+static int gizmo_fatal_segv_resolved_by_previous(siginfo_t *info, void *ucontext)
+{
+    static thread_local void *last_addr = NULL;
+    static thread_local long repeats = 0;
+    if(info && info->si_addr == last_addr) {++repeats;} else {last_addr = info ? info->si_addr : NULL; repeats = 0;}
+    if(g_prev_segv.sa_flags & SA_SIGINFO) {
+        if(!g_prev_segv.sa_sigaction) {return 0;}
+        g_prev_segv.sa_sigaction(SIGSEGV, info, ucontext);
+    } else {
+        if(g_prev_segv.sa_handler == SIG_DFL || g_prev_segv.sa_handler == SIG_IGN) {return 0;}
+        g_prev_segv.sa_handler(SIGSEGV);
+    }
+    struct sigaction now;
+    if(sigaction(SIGSEGV, NULL, &now) != 0) {return 0;}
+    if(!((now.sa_flags & SA_SIGINFO) && now.sa_sigaction == gizmo_fatal_signal_handler)) {return 0;}
+    return (repeats < 100000000L) ? 1 : 0;
+}
+
 static void gizmo_fatal_signal_handler(int sig, siginfo_t *info, void *ucontext)
 {
-    (void)ucontext;
+    if(sig == SIGSEGV && g_chain_segv && gizmo_fatal_segv_resolved_by_previous(info, ucontext)) {return;}
     char buf[192];
     int pos = 0;
     as_append_str(buf, (int)sizeof(buf), &pos, "GIZMO FATAL signal=");
@@ -110,8 +143,19 @@ void gizmo_install_fatal_signal_handlers(void)
      * reap beats a final flush; a healthy time-limit stop is handled internally
      * (TimeLimitCPU / controlled-stop), not by trusting external SIGTERM cleanup. */
     const int sigs[] = { SIGABRT, SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGTERM };
+    g_chain_segv = gizmo_gpu_runtime_migrates_on_host_faults();
     for(unsigned k = 0; k < sizeof(sigs) / sizeof(sigs[0]); ++k) {
-        sigaction(sigs[k], &sa, NULL);
+        if(sigs[k] == SIGSEGV && g_chain_segv) {
+            /* A resolved fault returns and is retried, so this handler must stay installed: no
+               SA_RESETHAND. A fault inside the handler still ends the process with the default
+               action, since SIGSEGV is blocked while the handler runs (sa_mask is full). */
+            struct sigaction sa_segv = sa;
+            sa_segv.sa_flags = SA_SIGINFO;
+            memset(&g_prev_segv, 0, sizeof(g_prev_segv));
+            sigaction(SIGSEGV, &sa_segv, &g_prev_segv);
+        } else {
+            sigaction(sigs[k], &sa, NULL);
+        }
     }
 }
 

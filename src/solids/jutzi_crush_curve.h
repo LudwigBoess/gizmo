@@ -27,7 +27,7 @@
    the "__host__ function called from a __host__ __device__ function" defect that
    only a device compiler diagnoses, and only as a warning. */
 #ifndef GIZMO_GPU_FUNCTION
-#if (defined(__CUDACC__) || defined(__HIPCC__))
+#if (defined(__CUDACC__) || defined(__HIPCC__)) && !defined(SYCL_LANGUAGE_VERSION)
 #define GIZMO_GPU_FUNCTION __device__ __host__
 #else
 #define GIZMO_GPU_FUNCTION

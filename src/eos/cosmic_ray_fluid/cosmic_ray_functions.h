@@ -9,7 +9,7 @@
 #pragma once
 
 #include <cfloat>
-#if !defined(__CUDA_ARCH__) && !defined(__HIP_DEVICE_COMPILE__)
+#if !defined(__CUDA_ARCH__) && !defined(__HIP_DEVICE_COMPILE__) && !defined(__SYCL_DEVICE_ONLY__)
 #include <atomic>
 #endif
 
@@ -405,7 +405,7 @@ KOKKOS_INLINE_FUNCTION double CR_energy_spectrum_injection_fraction(
 /* Thread-safe rate-limiter for non-finite CR state repair warnings (never fires on healthy/empty bins). */
 KOKKOS_INLINE_FUNCTION bool CR_should_log_nonfinite_warning()
 {
-#if !defined(__CUDA_ARCH__) && !defined(__HIP_DEVICE_COMPILE__)
+#if !defined(__CUDA_ARCH__) && !defined(__HIP_DEVICE_COMPILE__) && !defined(__SYCL_DEVICE_ONLY__)
     static std::atomic<int> count{0};
     return count.fetch_add(1, std::memory_order_relaxed) < 10;
 #else
@@ -1392,7 +1392,7 @@ KOKKOS_INLINE_FUNCTION void CR_cooling_and_losses(int target, double n_elec, dou
 template <class T>
 KOKKOS_INLINE_FUNCTION void cr_atomic_add(T *ptr, double val)
 {
-#if (defined(__CUDA_ARCH__) || __HIP_DEVICE_COMPILE__)
+#if (defined(__CUDA_ARCH__) || __HIP_DEVICE_COMPILE__ || defined(__SYCL_DEVICE_ONLY__))
     Kokkos::atomic_add(ptr, (T)val);
 #else
     #pragma omp atomic

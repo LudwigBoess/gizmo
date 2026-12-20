@@ -228,14 +228,14 @@ static int *grow_int_buffer(int *buf, int old_cap, int new_cap, const char *labe
  * coordinate mapping is the shared one in domain_key_functions.h, the same source the host
  * decomposition keys with; the bucketing kernel, the retained-attachment recovery and the clamp
  * all come through here. */
-KOKKOS_INLINE_FUNCTION peanokey topo_key_of_position_(double x, double y, double z,
+KOKKOS_INLINE_FUNCTION gpu_peanokey topo_key_of_position_(double x, double y, double z,
                                                       double dc0, double dc1, double dc2,
                                                       double dlen, int bits, Morton128 *morton_out)
 {
     uint64_t c[3];
     domain_key_integer_coordinates(x, y, z, dc0, dc1, dc2, dlen, bits, c);
     Morton128 m;
-    peanokey pkey = gpu_peano_and_morton_key(c[0], c[1], c[2], bits, &m);
+    gpu_peanokey pkey = gpu_peano_and_morton_key(c[0], c[1], c[2], bits, &m);
     *morton_out = m;
     return pkey;
 }
@@ -547,7 +547,7 @@ extern "C" int gpu_topology_build_data_path(int npart, const struct unbind_data 
             Kokkos::parallel_for(g_lbl_topo_keys_assign, Kokkos::RangePolicy<>(dp_ex, 0, npart), KOKKOS_LAMBDA(int i) {
                 int real = stp ? stp[i] : i;
                 Morton128 m;
-                peanokey pkey = topo_key_of_position_(P_dev[real].Pos[0], P_dev[real].Pos[1], P_dev[real].Pos[2],
+                gpu_peanokey pkey = topo_key_of_position_(P_dev[real].Pos[0], P_dev[real].Pos[1], P_dev[real].Pos[2],
                                                       dc0, dc1, dc2, dlen, bits, &m);
                 keys[i] = m;
                 pt[i] = gpu_topleaf_for_key(tn, pkey);
@@ -650,7 +650,7 @@ extern "C" int gpu_topology_build_data_path(int npart, const struct unbind_data 
                 }
             }
             Morton128 m;
-            peanokey pkey = topo_key_of_position_((double)Nodes_uvm[nd].center[0] + sep[0],
+            gpu_peanokey pkey = topo_key_of_position_((double)Nodes_uvm[nd].center[0] + sep[0],
                                                   (double)Nodes_uvm[nd].center[1] + sep[1],
                                                   (double)Nodes_uvm[nd].center[2] + sep[2],
                                                   dc0, dc1, dc2, dlen, bits, &m);
@@ -830,7 +830,7 @@ extern "C" int gpu_topology_prepare_retained_attachment(int npart, int topology_
         if(position_outside_domain_extent(P_dev[i].Pos[0], P_dev[i].Pos[1], P_dev[i].Pos[2], dc0, dc1, dc2, dlen))
             {Kokkos::atomic_fetch_add(&ctr[2], 1); return;}
         Morton128 m;
-        peanokey pkey = topo_key_of_position_(P_dev[i].Pos[0], P_dev[i].Pos[1], P_dev[i].Pos[2],
+        gpu_peanokey pkey = topo_key_of_position_(P_dev[i].Pos[0], P_dev[i].Pos[1], P_dev[i].Pos[2],
                                               dc0, dc1, dc2, dlen, bits, &m);
         keys[i] = m;
         int leaf = gpu_topleaf_for_key(tn, pkey);
@@ -841,7 +841,7 @@ extern "C" int gpu_topology_prepare_retained_attachment(int npart, int topology_
         int f = father[i];
         if(f < tbase || f >= tbase + maxn) {Kokkos::atomic_fetch_add(&ctr[1], 1); return;}
         Morton128 mf;
-        peanokey fkey = topo_key_of_position_((double)Nodes_uvm[f].center[0],
+        gpu_peanokey fkey = topo_key_of_position_((double)Nodes_uvm[f].center[0],
                                               (double)Nodes_uvm[f].center[1],
                                               (double)Nodes_uvm[f].center[2],
                                               dc0, dc1, dc2, dlen, bits, &mf);

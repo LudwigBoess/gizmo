@@ -381,6 +381,104 @@ endif
 endif
 
 #----------------------------------------------------------------------------------------------
+ifeq ($(SYSTYPE),"Aurora")
+## Aurora (ALCF): 2x Intel Xeon CPU Max 9470C (Sapphire Rapids, 52 cores each) + 6 Intel Data Center GPU Max 1550
+## (Ponte Vecchio) per node, each GPU two tiles; in the default FLAT device hierarchy every tile is a separate device,
+## 12 per node. Kokkos SYCL backend. Device TUs (GPU_OBJS) are compiled ahead of time for PVC by icpx -fsycl (defines
+## SYCL_LANGUAGE_VERSION => GIZMO_GPU_COMPILER), reached through the MPICH wrapper so the MPI headers come with it;
+## host TUs are compiled by the same wrapper without -fsycl, and the link uses -fsycl so the device images are registered.
+## No relocatable device code (-fno-sycl-rdc), as on CUDA and HIP.
+## Modules: the default set (oneapi, mpich) plus `module load hdf5 fftw` (+ hypre for MHD_MODIFIED_GRADIENT).
+## There is no Kokkos module with an OpenMP host backend and RDC off, so each user builds Kokkos once (login node, ~15 min
+## at -j2; AURORA_KOKKOS_SYCL_DIR below is its install prefix):
+##   KV=5.3.1; git clone --branch $KV --depth 1 https://github.com/kokkos/kokkos.git kokkos-$KV
+##   cmake -S kokkos-$KV -B kokkos-$KV/build-sycl-pvc -DCMAKE_BUILD_TYPE=Release \
+##     -DCMAKE_INSTALL_PREFIX=$HOME/libs/kokkos_${KV}_sycl_pvc -DCMAKE_CXX_COMPILER=icpx -DCMAKE_CXX_STANDARD=20 \
+##     -DCMAKE_CXX_FLAGS=-fp-model=precise -DBUILD_SHARED_LIBS=ON -DKokkos_ENABLE_SERIAL=ON -DKokkos_ENABLE_OPENMP=ON \
+##     -DKokkos_ENABLE_SYCL=ON -DKokkos_ARCH_INTEL_PVC=ON -DKokkos_ARCH_SPR=ON -DKokkos_ENABLE_SYCL_RELOCATABLE_DEVICE_CODE=OFF
+##   cmake --build kokkos-$KV/build-sycl-pvc -j 2 && cmake --install kokkos-$KV/build-sycl-pvc
+## The device flags below are the ones that Kokkos install exports (lib64/cmake/Kokkos/KokkosTargets.cmake); keep them in
+## step with it. -fp-model=precise is required (the Intel compilers default to a fast model: see declarations/typedefs.h).
+## Run: one MPI rank per tile (12 per node), each pinned to its tile by ALCF's wrapper, which sets ZE_AFFINITY_MASK:
+##   mpiexec -n 12 --ppn 12 --cpu-bind list:... /opt/aurora/<version>/support/tools/mpi_wrapper_utils/gpu_tile_compact.sh ./GIZMO params
+## Without the mask Kokkos still picks the tile PALS_LOCAL_RANKID selects, but hypre's SYCL backend (MHD_MODIFIED_GRADIENT)
+## always opens the first device it sees, so with hypre the mask is required. Set ZES_ENABLE_SYSMAN=1 so the device reports
+## its free memory.
+## Submit to debug, debug-scaling or prod with -l filesystems=home:flare.
+CC       =  mpicc
+CXX      =  mpicxx -std=c++20
+FC       =  mpifort
+OPTIMIZE = -O2 -g -Wall -fp-model=precise -march=sapphirerapids
+## The Kokkos OpenMP host backend needs OpenMP whether or not OPENMP is set. -fopenmp, not icpx's recommended -fiopenmp: with
+## -fiopenmp icpx 2026.1 crashes (CorrelatedValuePropagation on an outlined OpenMP region of mesh/source_reach_map.cc). Both
+## link the same libiomp5 runtime; -Wno-recommended-option silences icpx's note on every file.
+OPTIMIZE += -fopenmp -Wno-recommended-option
+AURORA_KOKKOS_SYCL_DIR ?= $(HOME)/libs/kokkos_5.3.1_sycl_pvc
+KOKKOS_PATH     = $(AURORA_KOKKOS_SYCL_DIR)
+KOKKOS_CPPFLAGS = -I$(AURORA_KOKKOS_SYCL_DIR)/include
+KOKKOS_SYCL_FLAGS = -fsycl -fno-sycl-id-queries-fit-in-int -fsycl-dead-args-optimization -DDESUL_SYCL_DEVICE_GLOBAL_SUPPORTED
+KOKKOS_CXXFLAGS = $(KOKKOS_SYCL_FLAGS) -fsycl-unnamed-lambda -fno-sycl-rdc -fsycl-targets=spir64_gen -Xsycl-target-backend "-device 12.60.7"
+KOKKOS_LDFLAGS  = -L$(AURORA_KOKKOS_SYCL_DIR)/lib64 -Wl,-rpath,$(AURORA_KOKKOS_SYCL_DIR)/lib64
+KOKKOS_LIBS     = -lkokkoscore -lkokkoscontainers -ldl
+GPU_CXX     = mpicxx -std=c++20
+GPU_CFLAGS  = $(KOKKOS_CPPFLAGS) $(KOKKOS_CXXFLAGS)
+GPU_LDFLAGS = $(KOKKOS_SYCL_FLAGS) $(KOKKOS_LDFLAGS)
+AURORA_HDF5_DIR ?= $(shell pkg-config --variable=prefix hdf5 2>/dev/null)
+AURORA_FFTW_DIR ?= $(shell pkg-config --variable=prefix fftw3 2>/dev/null)
+HDF5INCL = -I$(AURORA_HDF5_DIR)/include -DH5_USE_16_API
+HDF5LIB  = -L$(AURORA_HDF5_DIR)/lib -Wl,-rpath,$(AURORA_HDF5_DIR)/lib -lhdf5 -lz
+FFTW_INCL= -I$(AURORA_FFTW_DIR)/include
+FFTW_LIBS= -L$(AURORA_FFTW_DIR)/lib -Wl,-rpath,$(AURORA_FFTW_DIR)/lib
+MKL_INCL =
+MKL_LIBS =
+MPICHLIB = #
+OPT     += -DHDF5_DISABLE_VERSION_CHECK
+ifeq (yes,$(MG_USES_HYPRE))
+## `module load hypre` (a SYCL build of hypre); its prefix is read from the library path the module sets.
+AURORA_HYPRE_DIR ?= $(patsubst %/lib64,%,$(firstword $(filter %hypre%,$(subst :, ,$(LIBRARY_PATH)))))
+HYPRE_INCL = -I$(AURORA_HYPRE_DIR)/include
+HYPRE_LIBS = -L$(AURORA_HYPRE_DIR)/lib64 -Wl,-rpath,$(AURORA_HYPRE_DIR)/lib64 -lHYPRE
+endif
+endif
+
+#----------------------------------------------------------------------------------------------
+ifeq ($(SYSTYPE),"Aurora_CPU")
+## Aurora with the Kokkos OpenMP backend: the same Kokkos source path as "Aurora", dispatched to the Sapphire Rapids cores.
+## Compiler, MPI, libraries and flags are those of "Aurora" and the Kokkos version is the same, built as there without
+## -DKokkos_ENABLE_SYCL=ON -DKokkos_ARCH_INTEL_PVC=ON -DKokkos_ENABLE_SYCL_RELOCATABLE_DEVICE_CODE=OFF into
+## AURORA_KOKKOS_OPENMP_DIR, so the pair differs only in the Kokkos backend (as Frontier and Frontier_CPU do).
+## No -fsycl, so GIZMO_GPU_COMPILER is undefined and All stays the normal extern.
+CC       =  mpicc
+CXX      =  mpicxx -std=c++20
+FC       =  mpifort
+OPTIMIZE = -O2 -g -Wall -fp-model=precise -march=sapphirerapids
+OPTIMIZE += -fopenmp -Wno-recommended-option   # the Kokkos OpenMP backend needs it whether or not OPENMP is set; -fopenmp as in "Aurora"
+AURORA_KOKKOS_OPENMP_DIR ?= $(HOME)/libs/kokkos_5.3.1_openmp_spr
+KOKKOS_PATH     = $(AURORA_KOKKOS_OPENMP_DIR)
+KOKKOS_CPPFLAGS = -I$(AURORA_KOKKOS_OPENMP_DIR)/include
+KOKKOS_LDFLAGS  = -L$(AURORA_KOKKOS_OPENMP_DIR)/lib64 -Wl,-rpath,$(AURORA_KOKKOS_OPENMP_DIR)/lib64
+KOKKOS_LIBS     = -lkokkoscore -lkokkoscontainers -ldl
+GPU_CXX     = mpicxx -std=c++20
+GPU_CFLAGS  = $(KOKKOS_CPPFLAGS)
+GPU_LDFLAGS = $(KOKKOS_LDFLAGS)
+AURORA_HDF5_DIR ?= $(shell pkg-config --variable=prefix hdf5 2>/dev/null)
+AURORA_FFTW_DIR ?= $(shell pkg-config --variable=prefix fftw3 2>/dev/null)
+HDF5INCL = -I$(AURORA_HDF5_DIR)/include -DH5_USE_16_API
+HDF5LIB  = -L$(AURORA_HDF5_DIR)/lib -Wl,-rpath,$(AURORA_HDF5_DIR)/lib -lhdf5 -lz
+FFTW_INCL= -I$(AURORA_FFTW_DIR)/include
+FFTW_LIBS= -L$(AURORA_FFTW_DIR)/lib -Wl,-rpath,$(AURORA_FFTW_DIR)/lib
+MKL_INCL =
+MKL_LIBS =
+MPICHLIB = #
+OPT     += -DHDF5_DISABLE_VERSION_CHECK
+ifeq (yes,$(MG_USES_HYPRE))
+## the hypre module is a SYCL build (and sets HYPRE_ROOT to it): do not load it for this build; point HYPRE_ROOT at a hypre built without SYCL
+HYPRE_INCL = -I$(HYPRE_ROOT)/include
+HYPRE_LIBS = -L$(HYPRE_ROOT)/lib -L$(HYPRE_ROOT)/lib64 -Wl,-rpath,$(HYPRE_ROOT)/lib -Wl,-rpath,$(HYPRE_ROOT)/lib64 -lHYPRE
+endif
+endif
+
+#----------------------------------------------------------------------------------------------
 ifeq ($(SYSTYPE),"Frontier_CPU")
 ## Frontier (OLCF) with the Kokkos OpenMP backend: the same Kokkos source path as
 ## "Frontier", dispatched to CPU threads instead of the MI250X. Host compiler, host

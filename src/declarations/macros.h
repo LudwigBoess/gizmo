@@ -145,14 +145,16 @@ void        gizmo_request_controlled_stop(int code, const char *reason,
                                             const char *file, int line, const char *func);
 
 /* ---- GPU portability layer ----
-   GIZMO_GPU_COMPILER: true when compiled by any GPU device compiler (nvcc, hipcc).
+   GIZMO_GPU_COMPILER: true when compiled by any GPU device compiler (nvcc, hipcc, a SYCL compiler).
    Primary definition is in global_data_all_struct.h (earliest universal header).
    Redundant guard here ensures it is defined even if macros.h is included first.
-   GIZMO_GPU_FUNCTION: marks functions __device__ __host__ on GPU, nothing on CPU. */
-#if (defined(__CUDACC__) || defined(__HIPCC__)) && !defined(GIZMO_GPU_COMPILER)
+   GIZMO_GPU_FUNCTION: marks functions __device__ __host__ on CUDA/HIP, nothing on CPU. SYCL has no
+   execution-space annotations (every function of the translation unit that a kernel reaches is compiled
+   for the device), so there it is empty too. */
+#if (defined(__CUDACC__) || defined(__HIPCC__) || defined(SYCL_LANGUAGE_VERSION)) && !defined(GIZMO_GPU_COMPILER)
 #define GIZMO_GPU_COMPILER
 #endif
-#ifdef GIZMO_GPU_COMPILER
+#if defined(GIZMO_GPU_COMPILER) && !defined(SYCL_LANGUAGE_VERSION)
 #define GIZMO_GPU_FUNCTION __device__ __host__
 #define GIZMO_GPU_DEVICE   __device__           /* for variables (not functions) that must be device-accessible */
 #else
@@ -161,27 +163,28 @@ void        gizmo_request_controlled_stop(int code, const char *reason,
 #endif
 /* KOKKOS_FUNCTION / KOKKOS_INLINE_FUNCTION: defined by Kokkos headers when
    Kokkos is active.  On non-GPU builds, define to nothing/inline so code
-   annotated with these compiles without Kokkos.  Under a GPU device compiler the
+   annotated with these compiles without Kokkos.  Under a CUDA/HIP device compiler the
    fallback MUST be host+device: some TUs include this header (via allvars.h)
    before Kokkos_Core.hpp, so a KOKKOS_INLINE_FUNCTION-annotated decl would
    otherwise expand to host-only `inline`, then re-declare host+device once Kokkos
-   redefines the macro -> clang 'cannot overload' (nvcc merged this silently). */
+   redefines the macro -> clang 'cannot overload' (nvcc merged this silently).
+   Under SYCL, Kokkos itself defines them as nothing and `inline`. */
 #ifndef KOKKOS_FUNCTION
-#if defined(GIZMO_GPU_COMPILER)
+#if defined(GIZMO_GPU_COMPILER) && !defined(SYCL_LANGUAGE_VERSION)
 #define KOKKOS_FUNCTION __host__ __device__
 #else
 #define KOKKOS_FUNCTION
 #endif
 #endif
 #ifndef KOKKOS_INLINE_FUNCTION
-#if defined(GIZMO_GPU_COMPILER)
+#if defined(GIZMO_GPU_COMPILER) && !defined(SYCL_LANGUAGE_VERSION)
 #define KOKKOS_INLINE_FUNCTION __host__ __device__ inline
 #else
 #define KOKKOS_INLINE_FUNCTION inline
 #endif
 #endif
 /* Kokkos memory space abstraction: Kokkos::SharedSpace is backend-agnostic
-   (maps to CudaUVMSpace on NVIDIA, HIPManagedSpace on AMD).  Define a
+   (maps to CudaUVMSpace on NVIDIA, HIPManagedSpace on AMD, SYCLSharedUSMSpace on Intel).  Define a
    convenience alias so allocation code doesn't hardcode a backend. */
 #define GIZMO_KOKKOS_SHARED_SPACE Kokkos::SharedSpace
 /* Page-locked host memory the device copies to and from directly (plain host memory
@@ -206,6 +209,8 @@ void        gizmo_request_controlled_stop(int code, const char *reason,
 #define GIZMO_KOKKOS_DEVICE_SPACE Kokkos::CudaSpace
 #elif defined(KOKKOS_ENABLE_HIP)
 #define GIZMO_KOKKOS_DEVICE_SPACE Kokkos::HIPSpace
+#elif defined(KOKKOS_ENABLE_SYCL)
+#define GIZMO_KOKKOS_DEVICE_SPACE Kokkos::SYCLDeviceUSMSpace
 #else
 #define GIZMO_KOKKOS_DEVICE_SPACE GIZMO_KOKKOS_SHARED_SPACE
 #endif
@@ -226,7 +231,14 @@ void        gizmo_request_controlled_stop(int code, const char *reason,
    the host post-kernel error check consumes and routes to a graceful stop. */
 #include "gpu_device_error_sentinel.h"
 
-#if (defined(__CUDA_ARCH__) || __HIP_DEVICE_COMPILE__)
+/* SYCL kernels cannot call the variadic C printf. In the SYCL device pass every printf call is routed
+   to the SYCL printf (declared by the sentinel header above), so device diagnostics print as they do
+   on CUDA/HIP. Function-like, so only calls are rewritten; nothing calls printf by a qualified name. */
+#if defined(__SYCL_DEVICE_ONLY__)
+#define printf(...) sycl::ext::oneapi::experimental::printf(__VA_ARGS__)
+#endif
+
+#if (defined(__CUDA_ARCH__) || __HIP_DEVICE_COMPILE__ || defined(__SYCL_DEVICE_ONLY__))
 /* GPU-device endrun/PRINT_WARNING.  Device code cannot call MPI_Abort, but it
    must not continue after a fatal physics/error path.  Record the code+line in
    the per-TU sentinel and print the source location, then trap the kernel so the
@@ -243,6 +255,12 @@ void        gizmo_request_controlled_stop(int code, const char *reason,
    letting the host post-fence check read gizmo_gpu_err_sentinel and route
    the recorded device endrun through controlled-stop. */
 #define GIZMO_GPU_DEVICE_TRAP() __builtin_amdgcn_endpgm()
+#elif defined(__SYCL_DEVICE_ONLY__)
+/* SYCL has no way to end a single work-item, and __builtin_trap() on an Intel GPU terminates the
+   whole process from inside the runtime before the host can read the sentinel. So the work-item
+   records the error and carries on; the host stops the run at the post-kernel check, and other
+   work-items that test gizmo_gpu_device_has_error() skip their dependent work. */
+#define GIZMO_GPU_DEVICE_TRAP() ((void)0)
 #else
 #define GIZMO_GPU_DEVICE_TRAP() __builtin_trap()
 #endif

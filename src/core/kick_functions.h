@@ -116,7 +116,7 @@ void do_kick_for_extra_physics_impl(int i, integertime tstart, integertime tend,
 
 #ifdef RADTRANSFER
 #if defined(CBE_INTEGRATOR_RADIATION) && defined(CBE_INTEGRATOR_ON_GAS_MESH)
-#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
+#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__) || defined(__SYCL_DEVICE_ONLY__)
     Kokkos::abort("kick_functions.h: gas-mesh CBE radiation redshift is host-only");
 #else
     if(All.ComovingIntegrationOn) {
@@ -187,7 +187,7 @@ void set_predicted_quantities_for_extra_physics_impl(int i, struct particle_data
         }
         rt_eddington_update_calculation(i, pp, cell);
 #if defined(CBE_INTEGRATOR_RADIATION) && defined(CBE_INTEGRATOR_ON_GAS_MESH)
-#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
+#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__) || defined(__SYCL_DEVICE_ONLY__)
         Kokkos::abort("kick_functions.h: gas-mesh CBE radiation bridge is host-only");
 #else
         for(int kfr = 0; kfr < N_RT_FREQ_BINS; kfr++)
@@ -231,7 +231,7 @@ void do_the_kick_impl(int i, integertime tstart, integertime tend, integertime t
     (void)tcurrent;
     (void)regular_closing_kick;
 #if defined(CBE_INTEGRATOR_RAD_OWN_MESH)
-#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
+#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__) || defined(__SYCL_DEVICE_ONLY__)
     if(CBE_INTEGRATOR_RAD_DOES_TYPE(pp[i].Type)) {
         Kokkos::abort("kick_functions.h: own-mesh CBE radiation packet kick is host-only");
     }
@@ -408,7 +408,7 @@ void do_the_kick_impl(int i, integertime tstart, integertime tend, integertime t
         if(pp[i].Type == 0)
         {
 #if defined(CBE_INTEGRATOR_ON_GAS_MESH)
-#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
+#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__) || defined(__SYCL_DEVICE_ONLY__)
             Kokkos::abort("kick_functions.h: gas-mesh CBE kick is host-only");
 #else
             const double cbe_dt_over_h = (pp[i].KernelRadius > 0) ? (All.cf_a2inv * dt_hydrokick / pp[i].KernelRadius) : 0.0;
@@ -578,7 +578,7 @@ void do_the_kick_impl(int i, integertime tstart, integertime tend, integertime t
                 if(dErad < -0.975 * erad_tot) {dErad = -0.975 * erad_tot;}
                 cell[i].InternalEnergy = dEnt;
 #if defined(CBE_INTEGRATOR_RADIATION) && defined(CBE_INTEGRATOR_ON_GAS_MESH)
-#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
+#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__) || defined(__SYCL_DEVICE_ONLY__)
                 Kokkos::abort("kick_functions.h: gas-mesh CBE radiation floor kick is host-only");
 #else
                 for(kfreq = 0; kfreq < N_RT_FREQ_BINS; kfreq++) {

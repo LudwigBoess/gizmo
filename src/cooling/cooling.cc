@@ -26,10 +26,18 @@
    rule, this owner TU does NOT extern-declare DMCoolTables anywhere; the
    definition itself is sufficient and any other declaration would conflict. */
 #include "../sidm/dm_cooling_tables.h"
-#if defined(GIZMO_GPU_COMPILER)
+#if defined(GIZMO_GPU_COMPILER) && !defined(SYCL_LANGUAGE_VERSION)
 __managed__ struct dm_cooling_tables_t DMCoolTables = {-1.0, 9.0, 0, nullptr, nullptr, nullptr, nullptr, nullptr};
 #else
 struct dm_cooling_tables_t DMCoolTables = {-1.0, 9.0, 0, nullptr, nullptr, nullptr, nullptr, nullptr};
+#endif
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+/* SYCL: device code reaches no host variable, so in the device pass the name refers to the shared-memory copy
+   of the tables (see gizmo_sycl_table_copy below), whose address this device_global holds once it is made. */
+static sycl::ext::oneapi::experimental::device_global<struct dm_cooling_tables_t *> DMCoolTablesDevicePtr;
+#if defined(__SYCL_DEVICE_ONLY__)
+#define DMCoolTables (*DMCoolTablesDevicePtr.get())
+#endif
 #endif
 #endif /* HYDRO_MULTIFLUID_DM_COOLING */
 
@@ -165,10 +173,17 @@ extern int  hydro_substep_dev_cache_pack_ghosts_device_enqueue(const Kokkos::Def
 #ifdef COOLING
 
 #if !defined(CHIMES)
-#if defined(GIZMO_GPU_COMPILER)
+#if defined(GIZMO_GPU_COMPILER) && !defined(SYCL_LANGUAGE_VERSION)
 __managed__ struct cooling_tables_t CoolTables = {-1.0, 9.0, 0, NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL, 0,0,0,0,0,0,0};
 #else
 struct cooling_tables_t CoolTables = {-1.0, 9.0, 0, NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL, 0,0,0,0,0,0,0};
+#endif
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+/* SYCL: as for DMCoolTables above, the device pass reads the shared-memory copy through this pointer. */
+static sycl::ext::oneapi::experimental::device_global<struct cooling_tables_t *> CoolTablesDevicePtr;
+#if defined(__SYCL_DEVICE_ONLY__)
+#define CoolTables (*CoolTablesDevicePtr.get())
+#endif
 #endif
 
 /* CoolTables fields are accessed directly as CoolTables.Tmin, CoolTables.gJH0, etc.
@@ -179,14 +194,79 @@ struct cooling_tables_t CoolTables = {-1.0, 9.0, 0, NULL,NULL,NULL,NULL,NULL,NUL
    file reaches them this way; nothing outside declares the instances. Call it
    on the host immediately before a dispatch, so the view carries whatever the
    tables hold at that moment. */
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+/* SYCL has no managed globals, so the view hands out a copy of each table struct in shared memory
+   (readable by kernels and by the host paths that take the same view); the arrays it points to are
+   already there. This file's own device code names the tables, and reads the same copy through the
+   device pointer bound when the copy is made. The copy is rewritten only when the host struct
+   changed since it was last made, after the device has finished any kernel that may still read it;
+   besides each view, every dispatch-boundary sync (gizmo_gpu_sync_all) refreshes it. Freed with the
+   other device buffers in gizmo_kokkos_finalize. */
+template<typename T> struct GizmoSyclTableCopy {T *shared = nullptr; T last; int made = 0;};
+template<typename T> static const T *gizmo_sycl_table_copy(GizmoSyclTableCopy<T> &c, const T &host,
+                                                           sycl::ext::oneapi::experimental::device_global<T *> &device_ptr, const char *label)
+{
+    if(!c.shared) {
+        c.shared = (T *) Kokkos::kokkos_malloc<GIZMO_KOKKOS_SHARED_SPACE>(label, sizeof(T));
+        c.made = 0;
+        gizmo_sycl_queue().memcpy(device_ptr, &c.shared, sizeof(c.shared)).wait();
+    }
+    if(!c.made || memcmp(&c.last, &host, sizeof(T)) != 0) {
+        Kokkos::fence();
+        memcpy(c.shared, &host, sizeof(T));
+        memcpy(&c.last, &host, sizeof(T));
+        c.made = 1;
+    }
+    return c.shared;
+}
+template<typename T> static void gizmo_sycl_table_copy_release(GizmoSyclTableCopy<T> &c)
+{
+    if(c.shared) {Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(c.shared);}
+    c.shared = nullptr; c.made = 0;
+}
+#if !defined(CHIMES)
+static GizmoSyclTableCopy<struct cooling_tables_t> g_sycl_cooling_tables_copy;
+#endif
+#ifdef HYDRO_MULTIFLUID_DM_COOLING
+static GizmoSyclTableCopy<struct dm_cooling_tables_t> g_sycl_dm_cooling_tables_copy;
+#endif
+void gizmo_sycl_physics_tables_refresh(void)
+{
+#if !defined(CHIMES)
+    (void) gizmo_sycl_table_copy(g_sycl_cooling_tables_copy, CoolTables, CoolTablesDevicePtr, "cooling_tables_copy");
+#endif
+#ifdef HYDRO_MULTIFLUID_DM_COOLING
+    (void) gizmo_sycl_table_copy(g_sycl_dm_cooling_tables_copy, DMCoolTables, DMCoolTablesDevicePtr, "dm_cooling_tables_copy");
+#endif
+}
+void gizmo_sycl_physics_tables_release(void)
+{
+#if !defined(CHIMES)
+    gizmo_sycl_table_copy_release(g_sycl_cooling_tables_copy);
+#endif
+#ifdef HYDRO_MULTIFLUID_DM_COOLING
+    gizmo_sycl_table_copy_release(g_sycl_dm_cooling_tables_copy);
+#endif
+}
+#endif
+
 struct PhysicsTablesView gizmo_physics_tables_view(void)
 {
     struct PhysicsTablesView view = {};
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+#if !defined(CHIMES)
+    view.cooling = gizmo_sycl_table_copy(g_sycl_cooling_tables_copy, CoolTables, CoolTablesDevicePtr, "cooling_tables_copy");
+#endif
+#ifdef HYDRO_MULTIFLUID_DM_COOLING
+    view.dm_cooling = gizmo_sycl_table_copy(g_sycl_dm_cooling_tables_copy, DMCoolTables, DMCoolTablesDevicePtr, "dm_cooling_tables_copy");
+#endif
+#else
 #if !defined(CHIMES)
     view.cooling = &CoolTables;
 #endif
 #ifdef HYDRO_MULTIFLUID_DM_COOLING
     view.dm_cooling = &DMCoolTables;
+#endif
 #endif
     return view;
 }
@@ -325,10 +405,11 @@ COOLING_NOINLINE_FUNCTION static void update_explicit_molecular_fraction_impl(in
    host symbols that non-GPU TUs (eos.cc, density.cc, etc.) can link against.
    On CUDA, __host__ __device__ (without inline) still allows the GPU kernel
    in this TU to call these functions. The compiler can still inline them
-   within this TU even without the inline keyword. */
+   within this TU even without the inline keyword. GIZMO_GPU_FUNCTION is that
+   annotation, empty under SYCL. */
 #undef KOKKOS_INLINE_FUNCTION
 #ifdef GIZMO_GPU_COMPILER
-#define KOKKOS_INLINE_FUNCTION __host__ __device__
+#define KOKKOS_INLINE_FUNCTION GIZMO_GPU_FUNCTION
 #else
 #define KOKKOS_INLINE_FUNCTION
 #endif
@@ -5084,8 +5165,15 @@ void chimes_gizmo_exit(void)
 
 /* Kokkos lifecycle and sync functions — OUTSIDE #ifdef COOLING because they
    must exist for any GPU build (e.g. NUCLEAR_NETWORK without COOLING). */
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+static void gizmo_sycl_device_globals_create(void);
+static void gizmo_sycl_device_globals_release(void);
+#endif
 void gizmo_kokkos_initialize(int argc, char *argv[]) {
     Kokkos::initialize(argc, argv);
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+    gizmo_sycl_device_globals_create();
+#endif
 #if defined(__CUDACC__)
     {/* Per-thread stack. The device reserves this for every thread it can hold at once (~20 GB per
         context at 64 KB on a GB200), so it is kept near what the kernels need: 16 KB covers the
@@ -5104,6 +5192,16 @@ void gizmo_kokkos_initialize(int argc, char *argv[]) {
      else {printf("[GPU] HIP thread stack size set to %zu bytes\n", stack_size); fflush(stdout);}}
 #endif
 }
+/* Declared in core/gizmo_fatal.h: whether the device runtime migrates shared memory by catching host
+   page faults, so that GIZMO's fatal SIGSEGV handler must hand faults to the handler it replaced. */
+int gizmo_gpu_runtime_migrates_on_host_faults(void)
+{
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+    return 1;
+#else
+    return 0;
+#endif
+}
 /* Free and total memory of this rank's device, as the runtime reports them.  Returns 1 when it reports them;
    0 when there is no separate device or the query fails, which callers read as unknown.  Advisory: ranks
    sharing a device can allocate between this query and their own use of the memory. */
@@ -5113,6 +5211,16 @@ int gizmo_gpu_device_memory(size_t *free_bytes, size_t *total_bytes)
     return (cudaMemGetInfo(free_bytes, total_bytes) == cudaSuccess) ? 1 : 0;
 #elif defined(__HIPCC__)
     return (hipMemGetInfo(free_bytes, total_bytes) == hipSuccess) ? 1 : 0;
+#elif defined(SYCL_LANGUAGE_VERSION)
+    /* Level Zero reports free memory only with ZES_ENABLE_SYSMAN=1 in the environment; without it the
+       aspect is absent and the answer is unknown. */
+    try {
+        const sycl::device dev = gizmo_sycl_queue().get_device();
+        if(!dev.has(sycl::aspect::ext_intel_free_memory)) {return 0;}
+        *total_bytes = (size_t) dev.get_info<sycl::info::device::global_mem_size>();
+        *free_bytes = (size_t) dev.get_info<sycl::ext::intel::info::device::free_memory>();
+        return 1;
+    } catch(const sycl::exception &) {return 0;}
 #else
     (void) free_bytes; (void) total_bytes;
     return 0;
@@ -5259,6 +5367,12 @@ void gizmo_kokkos_finalize(void)
     hermite_ghost_table_release();
     let_foreign_leaf_id_release();
 #endif
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+#ifdef COOLING
+    gizmo_sycl_physics_tables_release();
+#endif
+    gizmo_sycl_device_globals_release();
+#endif
     Kokkos::finalize();
 }
 /* Best-effort drain of in-flight device work. Used by the reviewed hard-abort
@@ -5274,7 +5388,47 @@ void gizmo_kokkos_fence(void) { if(Kokkos::is_initialized() && !Kokkos::is_final
  * GIZMO_GPU_ENSURE_ALL_FRESH() macro. Either path lands here. The
  * registry de-duplicates so double registration is harmless.
  * Meyer's-singleton vector keeps static-init-order across TUs safe. */
-#if defined(GIZMO_GPU_COMPILER)
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+/* SYCL: one device copy of All, read by every TU through its AllDeviceMirrorPtr, and one pinned host
+   flag that a device endrun sets (declarations/gpu_device_error_sentinel.h). Both exist between
+   gizmo_kokkos_initialize and gizmo_kokkos_finalize. Each TU registers bindings that write their
+   addresses into its device_globals; the registry runs them once both exist, and at once for a TU
+   that registers later. */
+static struct global_data_all_processes *g_sycl_all_device_copy = nullptr;
+static volatile int *g_sycl_device_error_host_flag = nullptr;
+static std::vector<void (*)(void)> &gizmo_sycl_tu_binding_registry(void)
+{
+    static std::vector<void (*)(void)> reg;
+    return reg;
+}
+sycl::queue gizmo_sycl_queue(void) {return Kokkos::DefaultExecutionSpace().sycl_queue();}
+struct global_data_all_processes *gizmo_sycl_all_device_copy(void) {return g_sycl_all_device_copy;}
+volatile int *gizmo_sycl_device_error_host_flag(void) {return g_sycl_device_error_host_flag;}
+void gizmo_sycl_register_tu_binding(void (*bind)(void))
+{
+    if(!bind) {return;}
+    auto &reg = gizmo_sycl_tu_binding_registry();
+    for(auto *b : reg) {if(b == bind) {return;}}
+    reg.push_back(bind);
+    if(g_sycl_all_device_copy) {bind();}
+}
+static void gizmo_sycl_device_globals_create(void)
+{
+    g_sycl_all_device_copy = (struct global_data_all_processes *)
+        Kokkos::kokkos_malloc<Kokkos::SYCLDeviceUSMSpace>("gizmo_all_device_copy", sizeof(struct global_data_all_processes));
+    g_sycl_device_error_host_flag = (volatile int *)
+        Kokkos::kokkos_malloc<Kokkos::SYCLHostUSMSpace>("gizmo_device_error_host_flag", sizeof(int));
+    *g_sycl_device_error_host_flag = 0;
+    for(auto *bind : gizmo_sycl_tu_binding_registry()) {bind();}
+}
+static void gizmo_sycl_device_globals_release(void)
+{
+    if(g_sycl_all_device_copy) {Kokkos::kokkos_free<Kokkos::SYCLDeviceUSMSpace>(g_sycl_all_device_copy);}
+    if(g_sycl_device_error_host_flag) {Kokkos::kokkos_free<Kokkos::SYCLHostUSMSpace>((void *) g_sycl_device_error_host_flag);}
+    g_sycl_all_device_copy = nullptr;
+    g_sycl_device_error_host_flag = nullptr;
+}
+#elif defined(GIZMO_GPU_COMPILER)
 static std::vector<struct global_data_all_processes *> &gizmo_all_device_mirror_registry(void)
 {
     static std::vector<struct global_data_all_processes *> reg;
@@ -5294,7 +5448,20 @@ extern "C" void gizmo_register_all_device_mirror(struct global_data_all_processe
    fences and ~1 MB UVM re-copies across repeated calls within a single step. On host-only
    Kokkos backends there are no device mirrors, so this is a no-op. */
 void gizmo_gpu_sync_all(void) {
-#if defined(GIZMO_GPU_COMPILER)
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+    const struct global_data_all_processes *host_all = gizmo_host_all_ptr();
+    static struct global_data_all_processes s_last_synced_all;
+    static int s_has_synced = 0;
+    if(!g_sycl_all_device_copy) {return;}
+#ifdef COOLING
+    gizmo_sycl_physics_tables_refresh();
+#endif
+    if(s_has_synced && memcmp(&s_last_synced_all, host_all, sizeof(*host_all)) == 0) {return;}
+    Kokkos::fence();   /* no kernel on any instance may still be reading the copy */
+    gizmo_sycl_queue().memcpy(g_sycl_all_device_copy, host_all, sizeof(*host_all)).wait();
+    memcpy(&s_last_synced_all, host_all, sizeof(*host_all));
+    s_has_synced = 1;
+#elif defined(GIZMO_GPU_COMPILER)
     const struct global_data_all_processes *host_all = gizmo_host_all_ptr();
     auto &reg = gizmo_all_device_mirror_registry();
     static struct global_data_all_processes s_last_synced_all;

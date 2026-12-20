@@ -17,9 +17,11 @@ below apply them. "The developer" means the human you work for: every decision m
    properties (number of active elements, search type, memory), never on which module is calling.
 4. **Work scales with the active set.** On a step where few elements are active, nothing may loop over all particles or nodes, or
    copy whole particle arrays to or from the device. Check every new loop and every new device transfer against this.
-5. **Portable device code.** Kokkos only: no CUDA- or HIP-specific code. `GIZMO_GPU_COMPILER` means "built by a GPU compiler"
-   (host and device passes alike); code that must differ between the device and host passes tests
-   `defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)`, never `__CUDA_ARCH__` alone (it does not exist on HIP). Functions
+5. **Portable device code.** Kokkos only: no CUDA-, HIP- or SYCL-specific code. `GIZMO_GPU_COMPILER` means "built by a GPU
+   compiler" (host and device passes alike); code that must differ between the device and host passes tests
+   `defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__) || defined(__SYCL_DEVICE_ONLY__)`, never `__CUDA_ARCH__` alone (it
+   does not exist on HIP or SYCL). SYCL device code may not touch a non-constant global, recurse, call through a function
+   pointer or use 128-bit integers. Functions
    called from device code in another file are `KOKKOS_INLINE_FUNCTION` in a `*_functions.h` header, included where used (no
    relocatable device code). Never guard a physics call out of the device build to make it compile.
 6. **Use the device well.** A device loop that is parallel at one level only (one lane per source) needs a stated reason. When

@@ -108,12 +108,15 @@ GIZMO_GPU_FUNCTION static inline int eos_limit_slot_of(int composition_type)
     return (composition_type < 0) ? 0 : ((composition_type >= EOS_LIMIT_SLOTS) ? EOS_LIMIT_SLOTS - 1 : composition_type);
 }
 
-/* Thread-safe adds to a counter block. The device pass uses the GPU compiler's own atomics and the host pass the compiler's
-   builtins (no Kokkos here, so the header stays usable from host-only files). Only the rare limiting branches call these. */
+/* Thread-safe adds to a counter block. The device pass uses the GPU compiler's own atomics (sycl::atomic_ref under SYCL) and the
+   host pass the compiler's builtins (no Kokkos here, so the header stays usable from host-only files). Only the rare limiting
+   branches call these. */
 GIZMO_GPU_FUNCTION static inline void eos_limit_atomic_count(unsigned long long *c, unsigned long long n)
 {
 #if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
     atomicAdd(c, n);
+#elif defined(__SYCL_DEVICE_ONLY__)
+    sycl::atomic_ref<unsigned long long, sycl::memory_order::relaxed, sycl::memory_scope::device>(*c).fetch_add(n);
 #else
     __atomic_fetch_add(c, n, __ATOMIC_RELAXED);
 #endif
@@ -122,6 +125,8 @@ GIZMO_GPU_FUNCTION static inline void eos_limit_atomic_energy(double *e, double 
 {
 #if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
     atomicAdd(e, de);
+#elif defined(__SYCL_DEVICE_ONLY__)
+    sycl::atomic_ref<double, sycl::memory_order::relaxed, sycl::memory_scope::device>(*e).fetch_add(de);
 #else
     double old_value, new_value;
     __atomic_load(e, &old_value, __ATOMIC_RELAXED);
@@ -133,6 +138,8 @@ GIZMO_GPU_FUNCTION static inline void eos_limit_atomic_max(double *m, double x) 
     union {double d; unsigned long long u;} value; value.d = (x > 0) ? x : 0;
 #if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
     atomicMax((unsigned long long *) m, value.u);
+#elif defined(__SYCL_DEVICE_ONLY__)
+    sycl::atomic_ref<unsigned long long, sycl::memory_order::relaxed, sycl::memory_scope::device>(*(unsigned long long *) m).fetch_max(value.u);
 #else
     unsigned long long *bits = (unsigned long long *) m, old_bits = __atomic_load_n(bits, __ATOMIC_RELAXED);
     while(old_bits < value.u && !__atomic_compare_exchange_n(bits, &old_bits, value.u, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}

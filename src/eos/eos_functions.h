@@ -744,7 +744,7 @@ extern struct eos_limit_counts *EosLimitsHost, *EosLimitsDevice; /* owned by eos
 KOKKOS_INLINE_FUNCTION struct eos_limit_counts *eos_limit_block(const struct EosTableView *eos_tables)
 {
     if(!eos_tables) {return NULL;}
-#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
+#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__) || defined(__SYCL_DEVICE_ONLY__)
     return eos_tables->limits_device;
 #else
     return eos_tables->limits_host;

@@ -12,10 +12,11 @@
 #ifndef GLOBAL_DATA_ALL_STRUCT_H
 #define GLOBAL_DATA_ALL_STRUCT_H
 
-/* GIZMO_GPU_COMPILER: defined when compiled by any GPU device compiler.
+/* GIZMO_GPU_COMPILER: defined when compiled by any GPU device compiler (nvcc, hipcc, or a SYCL
+ * compiler such as icpx -fsycl, which defines SYCL_LANGUAGE_VERSION in its host and device passes).
  * Placed here (earliest universal header) so it is available before allvars.h
  * and macros.h, which matters for the All_dev guards in cooling.cc/eos.cc. */
-#if defined(__CUDACC__) || defined(__HIPCC__)
+#if defined(__CUDACC__) || defined(__HIPCC__) || defined(SYCL_LANGUAGE_VERSION)
 #ifndef GIZMO_GPU_COMPILER
 #define GIZMO_GPU_COMPILER
 #endif

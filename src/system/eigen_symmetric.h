@@ -21,7 +21,7 @@
 #include <float.h>
 /* under a GPU compiler fall back to host+device, as macros.h does, never to host-only */
 #ifndef GIZMO_GPU_FUNCTION
-#if (defined(__CUDACC__) || defined(__HIPCC__))
+#if (defined(__CUDACC__) || defined(__HIPCC__)) && !defined(SYCL_LANGUAGE_VERSION)
 #define GIZMO_GPU_FUNCTION __device__ __host__
 #else
 #define GIZMO_GPU_FUNCTION

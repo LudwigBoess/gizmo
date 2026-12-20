@@ -1288,6 +1288,8 @@ extern "C" int gizmo_particle_storage_needs_staged_mpi_receive(void)
 {
 #if defined(KOKKOS_ENABLE_CUDA)
     return cuda_managed_memory_is_host_coherent() ? 0 : 1;
+#elif defined(KOKKOS_ENABLE_SYCL)
+    return 1;   /* Intel discrete GPUs: shared USM is migrated page by page, as CUDA managed memory on PCIe */
 #else
     return 0;
 #endif
@@ -1305,6 +1307,10 @@ extern "C" int gizmo_gpu_memory_is_host_coherent(void)
     return cuda_managed_memory_is_host_coherent();
 #elif defined(KOKKOS_ENABLE_HIP)
     return hip_memory_is_host_coherent_apu();
+#elif defined(KOKKOS_ENABLE_SYCL)
+    /* Intel discrete GPUs (PVC behind PCIe): shared USM migrates page by page and device USM is not host-accessible.
+       A SYCL device that is the host itself (a CPU device) shares its memory. */
+    return gizmo_gpu_default_space_is_host() ? 1 : 0;
 #else
     return 1;
 #endif
@@ -2642,6 +2648,21 @@ extern "C" int gizmo_gpu_get_pci_bus_id(char *buf, int len)
     if(cudaGetDevice(&dev) != cudaSuccess) {(void)cudaGetLastError(); return 0;}
     if(cudaDeviceGetPCIBusId(buf, len, dev) != cudaSuccess) {(void)cudaGetLastError(); buf[0] = '\0'; return 0;}
     buf[len - 1] = '\0';
+    return (buf[0] != '\0') ? 1 : 0;
+#elif defined(KOKKOS_ENABLE_SYCL)
+    /* One identity per device. In the default FLAT hierarchy the two tiles of a GPU are separate devices with
+       their own memory behind one PCI address, so the address alone would group ranks on different tiles; the
+       device UUID tells them apart. Hashed (64-bit FNV-1a) to fit the caller's buffer. */
+    if(!buf || len <= 1) {return 0;}
+    buf[0] = '\0';
+    try {
+        const sycl::device dev = Kokkos::DefaultExecutionSpace().sycl_queue().get_device();
+        if(!dev.has(sycl::aspect::ext_intel_device_info_uuid)) {return 0;}
+        const auto uuid = dev.get_info<sycl::ext::intel::info::device::uuid>();
+        unsigned long long h = 1469598103934665603ULL;
+        for(unsigned char b : uuid) {h = (h ^ (unsigned long long) b) * 1099511628211ULL;}
+        snprintf(buf, (size_t) len, "uuid:%016llx", h);
+    } catch(const sycl::exception &) {buf[0] = '\0'; return 0;}
     return (buf[0] != '\0') ? 1 : 0;
 #else
     if(buf && len > 0) {buf[0] = '\0';}

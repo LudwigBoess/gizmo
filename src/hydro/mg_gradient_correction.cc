@@ -77,7 +77,7 @@
 #include "HYPRE_IJ_mv.h"
 #include "HYPRE_parcsr_ls.h"
 #include "HYPRE_krylov.h"
-#if defined(HYPRE_USING_CUDA) || defined(HYPRE_USING_HIP)
+#if defined(HYPRE_USING_CUDA) || defined(HYPRE_USING_HIP) || defined(HYPRE_USING_SYCL)
 #define MG_HYPRE_ON_DEVICE   /* a GPU-built HYPRE takes every array it is handed in device memory */
 #endif
 #endif

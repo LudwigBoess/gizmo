@@ -15,7 +15,12 @@
 
 #ifdef GIZMO_GPU_COMPILER
 #include <string.h>
-static inline __device__ __host__ int gizmo_gpu_isfinite(double x) {
+#if defined(SYCL_LANGUAGE_VERSION)
+#define GIZMO_GPU_NUMERIC_FUNCTION static inline   /* SYCL: no execution-space annotations */
+#else
+#define GIZMO_GPU_NUMERIC_FUNCTION static inline __device__ __host__
+#endif
+GIZMO_GPU_NUMERIC_FUNCTION int gizmo_gpu_isfinite(double x) {
     /* Branchless IEEE-754 exponent-bit check (compiles to a single hardware
      * v_cmp_class_f64 on AMDGPU and integer bitmask on CUDA/CPU). Avoids both
      * `(x - x == 0.0)` FMA contraction into `fma(a, b, -x) != 0` on finite
@@ -27,7 +32,7 @@ static inline __device__ __host__ int gizmo_gpu_isfinite(double x) {
     memcpy(&bits, &x, sizeof(bits));
     return (bits & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
 }
-static inline __device__ __host__ int gizmo_gpu_isnan(double x) {
+GIZMO_GPU_NUMERIC_FUNCTION int gizmo_gpu_isnan(double x) {
     /* Branchless IEEE-754 bit check (immune to -ffast-math folding `x != x` to false). */
     unsigned long long bits = 0;
     memcpy(&bits, &x, sizeof(bits));

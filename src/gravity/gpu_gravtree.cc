@@ -130,7 +130,37 @@ double gpu_get_ags_zeta(const struct particle_data *Pp, int p)
  * (the Kokkos lambda runs on host threads).  Plain `static long long` here built on Mac but failed the
  * Vista nvcc compile (#20096-D: address of a host variable in device code). */
 #define GPU_GRAV_SHORTFALL_CAP 512
-#if defined(GIZMO_GPU_COMPILER)
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+/* SYCL has no managed globals and device code reaches no host variable: the four live together in
+ * shared memory, which device code finds through a device_global and the host through a pointer,
+ * both set by gpu_grav_import_ledger_ensure() (called by the reset before each walk and by the
+ * flush after it) and cleared by gpu_gravtree_tables_release(). The names below are that storage. */
+struct gpu_grav_import_ledger {long long inv_fterm_aggregate; long long unship_aggregate; int shortfall_count; int shortfall_nodes[GPU_GRAV_SHORTFALL_CAP];};
+static struct gpu_grav_import_ledger *g_import_ledger_host = nullptr;
+static sycl::ext::oneapi::experimental::device_global<struct gpu_grav_import_ledger *> g_import_ledger_device;
+#if defined(__SYCL_DEVICE_ONLY__)
+#define GPU_GRAV_IMPORT_LEDGER (*g_import_ledger_device.get())
+#else
+#define GPU_GRAV_IMPORT_LEDGER (*g_import_ledger_host)
+#endif
+#define g_inv_fterm_aggregate (GPU_GRAV_IMPORT_LEDGER.inv_fterm_aggregate)
+#define g_unship_aggregate    (GPU_GRAV_IMPORT_LEDGER.unship_aggregate)
+#define g_shortfall_nodes     (GPU_GRAV_IMPORT_LEDGER.shortfall_nodes)
+#define g_shortfall_count     (GPU_GRAV_IMPORT_LEDGER.shortfall_count)
+static void gpu_grav_import_ledger_ensure(void)
+{
+    if(g_import_ledger_host) {return;}
+    g_import_ledger_host = (struct gpu_grav_import_ledger *)
+        Kokkos::kokkos_malloc<GIZMO_KOKKOS_SHARED_SPACE>("gpu_grav_import_ledger", sizeof(struct gpu_grav_import_ledger));
+    memset(g_import_ledger_host, 0, sizeof(struct gpu_grav_import_ledger));
+    gizmo_sycl_queue().memcpy(g_import_ledger_device, &g_import_ledger_host, sizeof(g_import_ledger_host)).wait();
+}
+static void gpu_grav_import_ledger_release(void)
+{
+    if(g_import_ledger_host) {Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(g_import_ledger_host);}
+    g_import_ledger_host = nullptr;
+}
+#elif defined(GIZMO_GPU_COMPILER)
 static __managed__ long long g_inv_fterm_aggregate = 0;   /* predicate-OPEN foreign terminal, NOT a leaf -> illegal */
 static __managed__ long long g_unship_aggregate = 0;      /* ... of which the sender could never have shipped */
 static __managed__ int g_shortfall_nodes[GPU_GRAV_SHORTFALL_CAP];
@@ -161,6 +191,9 @@ static KOKKOS_INLINE_FUNCTION void gpu_grav_record_shortfall_node(int no)
 
 static void gpu_grav_reset_shortfall_nodes(void)
 {
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+    gpu_grav_import_ledger_ensure();
+#endif
     g_inv_fterm_aggregate = 0;
     g_unship_aggregate = 0;
     g_shortfall_count = 0;
@@ -169,6 +202,9 @@ static void gpu_grav_reset_shortfall_nodes(void)
 
 static void gpu_grav_flush_shortfall_nodes(void)
 {
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+    gpu_grav_import_ledger_ensure();
+#endif
     gravity_note_incomplete_import_count(g_inv_fterm_aggregate);
     gravity_note_unshippable_import(g_unship_aggregate);
     if(g_shortfall_count > 0) {
@@ -992,6 +1028,9 @@ static char *gpu_grav_walk_scratch_acquire(size_t bytes)
 
 extern "C" void gpu_gravtree_tables_release(void)
 {
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+    gpu_grav_import_ledger_release();
+#endif
     std::vector<int>().swap(g_grav_host_cand_pos);
     gravity_last_ninter_free();
 #ifdef GIZMO_GPU_GRAV_LEAF_PACK_ENABLED

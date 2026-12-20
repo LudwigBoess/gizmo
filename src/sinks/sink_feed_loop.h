@@ -670,7 +670,7 @@ struct SinkFeedSpec {
         /* On host-only Mode B, avoid O(NumPart) UVM allocation + scan: evaluate
          * the predicate directly on the rare Type==5 candidates. On device paths,
          * read the pre-staged UVM table. */
-#if !defined(__CUDA_ARCH__) && !defined(__HIP_DEVICE_COMPILE__)
+#if !defined(__CUDA_ARCH__) && !defined(__HIP_DEVICE_COMPILE__) && !defined(__SYCL_DEVICE_ONLY__)
         if(dctx.host_only) {
             neighbor.binary_merge_eligible = (dctx.P[j].Type == 5 && is_star_eligible_for_binary_merge_away(j)) ? (unsigned char)1 : (unsigned char)0;
         } else {

@@ -54,6 +54,16 @@
  * shared mirror would, without the RDC requirement. Cost: ~30 × 33KB =
  * ~1MB managed memory per rank, all identical post-sync. Negligible.
  *
+ * SYCL: there are no managed globals, and device code reaches a variable
+ * only through a device_global. Each TU holds one, AllDeviceMirrorPtr, with
+ * the address of the single device copy of `All` (device memory owned by
+ * cooling/cooling.cc and refreshed by gizmo_gpu_sync_all, one copy per
+ * sync instead of one per TU). The constructor below registers the TU's
+ * binding, which writes that address into its device_global once Kokkos is
+ * up; GIZMO_GPU_ENSURE_ALL_FRESH() registers again (harmless). A TU that
+ * reads `All` in a kernel before it is bound dereferences a null pointer,
+ * which faults rather than reading zeros.
+ *
  * On host-only Kokkos backends (GIZMO_GPU_COMPILER undef): `All` is the
  * regular host extern; no mirror exists.
  *
@@ -71,7 +81,50 @@
    below. */
 extern struct global_data_all_processes All;
 
-#if defined(GIZMO_GPU_COMPILER)
+#if defined(GIZMO_GPU_COMPILER) && defined(SYCL_LANGUAGE_VERSION)
+
+#include <sycl/sycl.hpp>
+
+static sycl::ext::oneapi::experimental::device_global<struct global_data_all_processes *> AllDeviceMirrorPtr;
+
+/* Defined in cooling/cooling.cc: the device copy of All, NULL before Kokkos is up. The queue and the
+   binding registry are declared by declarations/gpu_device_error_sentinel.h (through macros.h). */
+struct global_data_all_processes *gizmo_sycl_all_device_copy(void);
+
+static void gizmo_all_device_mirror_bind_this_tu(void)
+{
+    struct global_data_all_processes *device_copy = gizmo_sycl_all_device_copy();
+    try {gizmo_sycl_queue().memcpy(AllDeviceMirrorPtr, &device_copy, sizeof(device_copy)).wait();}
+    catch(const sycl::exception &) {}   /* refused only if no device image of this TU holds the pointer, so no kernel reads it */
+}
+
+static inline void gizmo_all_device_mirror_register_this_tu(void) {
+    static bool registered = false;
+    if(!registered) {
+        gizmo_sycl_register_tu_binding(gizmo_all_device_mirror_bind_this_tu);
+        registered = true;
+    }
+}
+
+namespace {
+    __attribute__((constructor, used))
+    static void _gizmo_all_device_mirror_autoreg(void) {
+        gizmo_all_device_mirror_register_this_tu();
+    }
+}
+
+#if defined(__SYCL_DEVICE_ONLY__)
+#define All (*AllDeviceMirrorPtr.get())
+#endif
+
+void gizmo_gpu_sync_all(void);
+
+#define GIZMO_GPU_ENSURE_ALL_FRESH() do { \
+    gizmo_all_device_mirror_register_this_tu(); \
+    gizmo_gpu_sync_all(); \
+} while(0)
+
+#elif defined(GIZMO_GPU_COMPILER)
 
 #ifdef __cplusplus
 extern "C" {
