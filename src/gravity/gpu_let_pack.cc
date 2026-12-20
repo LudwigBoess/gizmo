@@ -101,10 +101,14 @@ struct LetBboxAccum {
 };
 static_assert(sizeof(LetBboxAccum) % 8 == 0, "LetBboxAccum must be a multiple of 8 bytes");
 
+/* LetBboxReducer and LetRankScalarReducer reduce over a range into a host variable, so their result view is in HostSpace:
+   Kokkos then reduces into device scratch and copies the result back. Declared in AnonymousSpace, which Kokkos takes as
+   reachable from every execution space, the device would write the host variable directly, which only a GPU that maps
+   host memory (Grace-Hopper, an APU, XNACK) can do. LetClusterReducer runs inside a team, on a device value. */
 struct LetBboxReducer {
     using reducer          = LetBboxReducer;
     using value_type       = LetBboxAccum;
-    using result_view_type = Kokkos::View<value_type, Kokkos::AnonymousSpace, LetUnmanaged>;
+    using result_view_type = Kokkos::View<value_type, Kokkos::HostSpace, LetUnmanaged>;   /* the result is a host variable: see above */
     value_type &value;
 
     KOKKOS_INLINE_FUNCTION explicit LetBboxReducer(value_type &v) : value(v) {}
@@ -144,7 +148,7 @@ static_assert(sizeof(LetRankScalarAccum) % 8 == 0, "LetRankScalarAccum must be a
 struct LetRankScalarReducer {
     using reducer          = LetRankScalarReducer;
     using value_type       = LetRankScalarAccum;
-    using result_view_type = Kokkos::View<value_type, Kokkos::AnonymousSpace, LetUnmanaged>;
+    using result_view_type = Kokkos::View<value_type, Kokkos::HostSpace, LetUnmanaged>;   /* the result is a host variable: see above */
     value_type &value;
 
     KOKKOS_INLINE_FUNCTION explicit LetRankScalarReducer(value_type &v) : value(v) {}
