@@ -115,10 +115,16 @@ GIZMO_GPU_FUNCTION static inline double matrix_invert_ndims(Mat3<double>& T, Mat
     (void)detT;
     return ConditionNumber;
 }
-/* legacy overload accepting raw arrays -- forwards to the Mat3 version */
+/* legacy overload accepting raw arrays -- forwards to the Mat3 version. The arrays are copied into and out of
+   Mat3 objects rather than reinterpreted as one: reading or writing a double[3][3] through a Mat3 lvalue breaks
+   the aliasing rules, and an optimizer that relies on them may then keep the caller's earlier values of Tinv. */
 GIZMO_GPU_FUNCTION static inline double matrix_invert_ndims(double T[3][3], double Tinv[3][3])
 {
-    return matrix_invert_ndims(*reinterpret_cast<Mat3<double>*>(T), *reinterpret_cast<Mat3<double>*>(Tinv));
+    Mat3<double> T_m, Tinv_m;
+    for(int k1 = 0; k1 < 3; k1++) {for(int k2 = 0; k2 < 3; k2++) {T_m[k1][k2] = T[k1][k2];}}
+    const double ConditionNumber = matrix_invert_ndims(T_m, Tinv_m);
+    for(int k1 = 0; k1 < 3; k1++) {for(int k2 = 0; k2 < 3; k2++) {T[k1][k2] = T_m[k1][k2]; Tinv[k1][k2] = Tinv_m[k1][k2];}}
+    return ConditionNumber;
 }
 #ifdef HERMITE_INTEGRATION
 GIZMO_GPU_FUNCTION int eligible_for_hermite(int i, struct particle_data *pp); /* definition in core/timestep_functions.h (single source of truth) */
