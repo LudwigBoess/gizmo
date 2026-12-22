@@ -226,6 +226,7 @@ struct GxTouchedSet {
     unsigned int  gen      = 0;        /* this call's generation */
     int           owner    = GX_TOUCHED_OWNER_NONE;  /* constant within an epoch, like gen */
     unsigned int *mass_verdict = nullptr;  /* [capacity] device memory, see GX_MASS_VERDICT_NONE; absent = read Mass at every visit */
+    int           plain_record_loads = 0;  /* records the device cannot access atomically (and nothing updates them atomically) */
 };
 
 

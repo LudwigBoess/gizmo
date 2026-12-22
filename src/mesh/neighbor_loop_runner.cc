@@ -8793,7 +8793,7 @@ static void nlr_mode_d_local_reduce(const typename Spec::DeviceContext &ctx,
         }, false, on_drifted_fn, const_cast<typename Spec::DeviceContext *>(&ctx));
 
     const struct GxMotionTargetSet motion_targets = gx_motion_target_view();
-    const struct GxTouchedSet mass_verdicts = use_mass_verdict ? gx_touched_set_view() : GxTouchedSet{};
+    const struct GxTouchedSet mass_verdicts = use_mass_verdict ? gx_touched_set_view() : gx_touched_set_record_access_only();
     /* As on the multi-rank batch: the leaf mirror on a device batch when this rank has it, else the particle records. */
     const GxLeafMirrorView leaf_mirror = nlr_mode_d_leaf_mirror(nlr_walk_runs_on_device(n), tree);
     /* In the packet band the batch is evaluated by the same packet client as a multi-rank batch, every query a
@@ -8918,7 +8918,7 @@ struct NlrModeDBatch {
             }, true, on_drifted_fn, const_cast<typename Spec::DeviceContext *>(&ctx));
 
         const struct GxMotionTargetSet motion_targets = gx_motion_target_view();
-        const struct GxTouchedSet mass_verdicts = use_mass_verdict ? gx_touched_set_view() : GxTouchedSet{};
+        const struct GxTouchedSet mass_verdicts = use_mass_verdict ? gx_touched_set_view() : gx_touched_set_record_access_only();
         const GxLeafMirrorView leaf_mirror = nlr_mode_d_leaf_mirror(true, tree);
         /* A loop whose evaluation may run in packets takes them in their band; the flat walk then evaluates only the
            members of packets that gave up, or the whole batch when packets did not run. */

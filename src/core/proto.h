@@ -799,6 +799,7 @@ extern "C" void  gizmo_gpu_copy_to_host(void *dst_host, const void *src_device, 
 extern "C" int gizmo_particle_storage_needs_staged_mpi_receive(void);
 extern "C" int gizmo_particle_storage_device_reads_in_place(void);   /* 1 if device kernels can work on scattered particle records in place (coherent memory or device-preferred storage) */
 extern "C" int gizmo_particle_storage_is_host_resident(void);        /* 1 when particle storage is host-resident on a coherent CUDA GPU build (GPU_PARTICLE_STORAGE_IN_SYSTEM_MEMORY=1 or host-preferred managed placement) */
+extern "C" int gizmo_particle_storage_device_atomics_ok(void);     /* 0 when device kernels must not update P[]/CellP[] atomically (Intel GPU: records in pinned host memory) */
 extern "C" int gizmo_particle_storage_is_device_resident(void);      /* 1 when particle storage is confirmed device-HBM resident (Frontier HBM, GB200 HBM3e, discrete GPU), 0 on host-resident or CPU builds */
 extern "C" void gizmo_particle_storage_note_consumer_time(int on_device, double seconds); /* record host (0) vs device (1) wall time of major P[]/CellP[] consumers for adaptive coherent placement */
 extern "C" void gizmo_particle_storage_adaptive_step(long long step_num);                 /* collective step-boundary evaluation/migration of coherent particle storage placement */

@@ -6361,7 +6361,20 @@ void gx_touched_set_retire(int owner)
 long long gx_touched_set_refused_epochs(void) {return g_touched_refused_epochs;}
 long long gx_touched_set_retire_faults(void)  {return g_touched_retire_faults;}
 
-struct GxTouchedSet gx_touched_set_view(void) {return g_touched_set;}
+/* No touched set, only how the particle records may be read: for the walks that test Mass without verdicts. */
+struct GxTouchedSet gx_touched_set_record_access_only(void)
+{
+    struct GxTouchedSet v{};
+    v.plain_record_loads = gizmo_particle_storage_device_atomics_ok() ? 0 : 1;
+    return v;
+}
+
+struct GxTouchedSet gx_touched_set_view(void)
+{
+    struct GxTouchedSet v = g_touched_set;
+    v.plain_record_loads = gizmo_particle_storage_device_atomics_ok() ? 0 : 1;
+    return v;
+}
 
 /* Mode D's persistent pinned staging (see gpu_neighbor_list.h).  Pinning is paid once:
    page-locking is far too slow to repeat per call (about half a second for 3 GB on Frontier). */

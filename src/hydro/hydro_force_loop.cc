@@ -30,6 +30,7 @@
 #include <cstring>
 #include <new>
 #include <cmath>
+#include <vector>
 #include <Kokkos_Core.hpp>
 
 #include "../declarations/gpu_all_mirror.h"  /* MUST precede allvars.h: installs device-pass `#define All AllDeviceMirror` redirect before cell_data.h is parsed */
@@ -120,6 +121,78 @@ static int  g_hf_act_cap = 0;
 static const int HF_ACT_DEV_RETAIN_CAP = 2 * 1024 * 1024; /* 8 MiB retention cap */
 static int  g_hf_last_call_had_wakeup = 1;   /* conservative default; cleared by cleanup_device_context when *need_wakeup_uvm==0 */
 
+/* Device shadows of the pair body's neighbour writes, used where device kernels must not update the particle records
+ * atomically (HydroForceDeviceContext::shadow_n). Grow-only, kept zeroed between calls: populate hands them out zeroed
+ * and cleanup re-zeroes what it folded. */
+static int      *g_hf_wakeup_pending = nullptr;
+static MyDouble *g_hf_dmass_shadow   = nullptr;
+static int       g_hf_shadow_cap     = 0;
+
+template <typename T>
+static void hf_zero_device(T *ptr, int n)
+{
+    if(ptr && n > 0) {
+        Kokkos::deep_copy(Kokkos::DefaultExecutionSpace(),
+                          Kokkos::View<T *, GIZMO_KOKKOS_DEVICE_SPACE, Kokkos::MemoryTraits<Kokkos::Unmanaged>>(ptr, (size_t) n), T(0));
+    }
+}
+
+static void hf_shadow_release(void)
+{
+    if(g_hf_wakeup_pending || g_hf_dmass_shadow) {Kokkos::fence("hf_shadow_release");}
+    if(g_hf_wakeup_pending) {gizmo_gpu_free_device(g_hf_wakeup_pending); g_hf_wakeup_pending = nullptr;}
+    if(g_hf_dmass_shadow)   {gizmo_gpu_free_device(g_hf_dmass_shadow);   g_hf_dmass_shadow = nullptr;}
+    g_hf_shadow_cap = 0;
+}
+
+/* Zeroed shadows of at least n entries, or 0 if the device could not provide them. */
+static int hf_shadow_ensure(int n)
+{
+    if(n <= g_hf_shadow_cap && g_hf_wakeup_pending) {return 1;}
+    hf_shadow_release();
+    const int cap = n + n / 8 + 1024;
+    g_hf_wakeup_pending = (int *) gizmo_gpu_alloc_device((size_t) cap * sizeof(int), "hf_wakeup_pending");
+#ifdef HYDRO_MESHLESS_FINITE_VOLUME
+    g_hf_dmass_shadow = (MyDouble *) gizmo_gpu_alloc_device((size_t) cap * sizeof(MyDouble), "hf_dmass_shadow");
+    if(!g_hf_dmass_shadow) {hf_shadow_release(); return 0;}
+#endif
+    if(!g_hf_wakeup_pending) {hf_shadow_release(); return 0;}
+    g_hf_shadow_cap = cap;
+    hf_zero_device(g_hf_wakeup_pending, cap);
+    hf_zero_device(g_hf_dmass_shadow, cap);
+    return 1;
+}
+
+/* Fold the device shadows into the particle records, as the atomics on the records would have left them: the wakeup as a
+ * maximum (only when the call raised any), the MFV mass flux as a sum. The kernels are complete when cleanup runs. */
+static void hf_shadow_fold(HydroForceSpec::DeviceContext &ctx, int any_wakeup)
+{
+    const int n = ctx.shadow_n;
+    if(n <= 0) {return;}
+    if(ctx.wakeup_dirty.pending && any_wakeup) {
+        std::vector<int> h((size_t) n);
+        gizmo_gpu_copy_to_host(h.data(), ctx.wakeup_dirty.pending, (size_t) n * sizeof(int));
+        struct particle_data *Pw = ctx.P_write;
+#pragma omp parallel for schedule(static) if(gizmo_host_threads_take(HOST_THREAD_PARTICLE_LOOP, n))
+        for(int j = 0; j < n; j++) {if(h[j] > Pw[j].wakeup) {Pw[j].wakeup = h[j];}}
+        hf_zero_device(ctx.wakeup_dirty.pending, n);
+    }
+#ifdef HYDRO_MESHLESS_FINITE_VOLUME
+    if(ctx.dMass_shadow) {
+        std::vector<MyDouble> h((size_t) n);
+        gizmo_gpu_copy_to_host(h.data(), ctx.dMass_shadow, (size_t) n * sizeof(MyDouble));
+        struct gas_cell_data *Cw = ctx.CellP;
+#pragma omp parallel for schedule(static) if(gizmo_host_threads_take(HOST_THREAD_PARTICLE_LOOP, n))
+        for(int j = 0; j < n; j++) {if(h[j] != 0) {Cw[j].dMass += h[j];}}
+        hf_zero_device(ctx.dMass_shadow, n);
+    }
+#endif
+    ctx.wakeup_dirty.pending = nullptr;
+#ifdef HYDRO_MESHLESS_FINITE_VOLUME
+    ctx.dMass_shadow = nullptr;
+#endif
+}
+
 static void hf_trim_oversized_act_dev(void)
 {
     if(g_hf_act_dev && g_hf_act_cap > HF_ACT_DEV_RETAIN_CAP) {
@@ -134,6 +207,7 @@ void hydro_force_device_ctx_pool_release(void)
     if(g_hf_act_dev) { gizmo_gpu_free_device(g_hf_act_dev); g_hf_act_dev = nullptr; g_hf_act_cap = 0; }
     if(g_hf_nw_uvm) { Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(g_hf_nw_uvm); g_hf_nw_uvm = nullptr; }
     if(g_hf_tb_uvm) { Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(g_hf_tb_uvm); g_hf_tb_uvm = nullptr; }
+    hf_shadow_release();
 }
 
 void HydroForceSpec::populate_device_context(const neighbor_loop_args& args,
@@ -146,6 +220,25 @@ void HydroForceSpec::populate_device_context(const neighbor_loop_args& args,
     ctx.ismdc_uvm = nullptr;
 #endif
     ctx.wakeup_dirty = wakeup_sidecar_device_view();   /* global UVM sidecar; kernel marks on wakeup */
+    ctx.shadow_n = 0;
+#ifdef HYDRO_MESHLESS_FINITE_VOLUME
+    ctx.dMass_shadow = nullptr;
+#endif
+    if(!ctx.host_only && !gizmo_particle_storage_device_atomics_ok()) {
+        const int n = (args.num_total > NumPart) ? args.num_total : NumPart;   /* neighbours index local cells and imported ghosts */
+        if(!hf_shadow_ensure(n)) {
+            ctx.populate_failed = 1;
+            gizmo_request_controlled_stop(7722,
+                "hydro forces: could not allocate the device arrays for the neighbour updates; the forces are not computed",
+                __FILE__, __LINE__, __FUNCTION__);
+            return;
+        }
+        ctx.shadow_n = n;
+        ctx.wakeup_dirty.pending = g_hf_wakeup_pending;
+#ifdef HYDRO_MESHLESS_FINITE_VOLUME
+        ctx.dMass_shadow = g_hf_dmass_shadow;
+#endif
+    }
     if(ctx.host_only) {
         ctx.TimeBinActive_uvm = new (std::nothrow) int[TIMEBINS];
         ctx.need_wakeup_uvm = new (std::nothrow) int[1];
@@ -215,6 +308,10 @@ void HydroForceSpec::cleanup_device_context(const neighbor_loop_args& /*args*/,
         ctx.ismdc_uvm = nullptr;
     }
 #endif
+    if(ctx.shadow_n > 0) {
+        hf_shadow_fold(ctx, (ctx.need_wakeup_uvm && *ctx.need_wakeup_uvm) ? 1 : 0);
+        ctx.shadow_n = 0;
+    }
     if(ctx.need_wakeup_uvm) {
         if(*ctx.need_wakeup_uvm) {
             NeedToWakeupParticles_local = 1;

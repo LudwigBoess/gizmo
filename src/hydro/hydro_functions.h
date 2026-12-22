@@ -117,7 +117,8 @@ void hydro_accumulate_neighbor(
     const WakeupDirtyDeviceView &WakeupDirty_view, int substep_mode, double *substep_vsig,
     const struct hydro_row_precomp &precomp,
     struct transport_substep_pair_geom *substep_geom = nullptr,
-    struct particle_data *P_write = nullptr)
+    struct particle_data *P_write = nullptr,
+    MyDouble *dMass_shadow = nullptr)   /* MFV: where the neighbour's mass flux goes when not CellP[j].dMass (see HydroForceSpec) */
 {
     int k;
     if(substep_mode == HYDRO_PAIR_SUBSTEP_WAKEUP_ONLY && (!TimeBinActive_arr || TimeBinActive_arr[P[j].TimeBin])) return;
@@ -837,12 +838,13 @@ void hydro_accumulate_neighbor(
         dmass_limiter *= 0.1;
         if(fabs(dmass_holder) > dmass_limiter) {dmass_holder *= dmass_limiter / fabs(dmass_holder);}
         double dt_hydrostep_j_loc = get_particle_timestep_in_physical(j, P);
+        MyDouble *dMass_j = (dMass_shadow != nullptr) ? &dMass_shadow[j] : &CellP[j].dMass;
         if(local.dt_hydrostep_i < dt_hydrostep_j_loc) {
             /* i has shorter timestep: both sides get full flux */
-            HYDRO_ATOMIC_ADD(&CellP[j].dMass, (MyDouble)(-dmass_holder));
+            HYDRO_ATOMIC_ADD(dMass_j, (MyDouble)(-dmass_holder));
         } else if(local.dt_hydrostep_i == dt_hydrostep_j_loc) {
             /* equal timesteps: each side applies half so the pair sums to full */
-            HYDRO_ATOMIC_ADD(&CellP[j].dMass, (MyDouble)(-0.5 * dmass_holder));
+            HYDRO_ATOMIC_ADD(dMass_j, (MyDouble)(-0.5 * dmass_holder));
         }
         /* if dt_i > dt_j: j will handle this pair when it's active */
 #endif
@@ -893,7 +895,8 @@ void hydro_accumulate_neighbor(
         if(vsig_timestep > WAKEUP * CellP[j].MaxSignalVel) {
             int wakeup_val = wakeup_flag_from_timebin(local.TimeBin);
             struct particle_data *P_wakeup = (P_write != nullptr) ? P_write : P;
-            HYDRO_ATOMIC_MAX(&P_wakeup[j].wakeup, wakeup_val);
+            if(WakeupDirty_view.pending) {HYDRO_ATOMIC_MAX(&WakeupDirty_view.pending[j], wakeup_val);}
+            else                         {HYDRO_ATOMIC_MAX(&P_wakeup[j].wakeup, wakeup_val);}
             if(NeedToWakeup_flag) HYDRO_ATOMIC_STORE(NeedToWakeup_flag, 1);
             wakeup_sidecar_mark_device(WakeupDirty_view, j);
         }

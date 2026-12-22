@@ -1187,6 +1187,97 @@ extern "C" int gpu_particles_uvm_copy_bytes(void *dst, const void *src, size_t n
 #endif
 }
 
+/* The bulk particle records (P, CellP) of an Intel GPU (SYCL) build live in pinned host memory rather than shared memory.
+ * Level Zero migrates every shared allocation the host has written back to the device at the next kernel launch (~80 us
+ * per allocation plus ~5 GB/s) and faults device-resident pages back on the next host touch, and memory advice changes
+ * neither; host loops write the records every step, so shared records cost both migrations at nearly every launch. Pinned
+ * host memory removes both, but the device cannot update it atomically: device kernels then read and write the records
+ * plainly, and the updates they would make atomically go to device-side arrays the host folds in afterwards
+ * (gizmo_particle_storage_device_atomics_ok). The modules below still update other particles' records atomically from
+ * the device, so a build that has one keeps shared records. GPU_PARTICLE_STORAGE_PLACEMENT set to NONE or DEVICE keeps
+ * shared records too. */
+#if defined(GALSF_FB_THERMAL)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GALSF_FB_THERMAL"
+#elif defined(GALSF_FB_MECHANICAL)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GALSF_FB_MECHANICAL"
+#elif defined(GALSF_FB_FIRE_RT_LOCALRP)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GALSF_FB_FIRE_RT_LOCALRP"
+#elif defined(GALSF_RESOLVEDISM_RADPRESSURE)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GALSF_RESOLVEDISM_RADPRESSURE"
+#elif defined(GALSF_RESOLVEDISM_PHOTOION_PER_DIRECTION)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GALSF_RESOLVEDISM_PHOTOION_PER_DIRECTION"
+#elif defined(GALSF_RESOLVEDISM_SAMPLE_IMF)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GALSF_RESOLVEDISM_SAMPLE_IMF"
+#elif defined(RT_SOURCE_INJECTION)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "RT_SOURCE_INJECTION"
+#elif defined(CBE_INTEGRATOR_RAD_OWN_MESH)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "CBE_INTEGRATOR_RAD_OWN_MESH"
+#elif defined(SINK_PARTICLES)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "SINK_PARTICLES"
+#elif defined(AGS_KERNELRADIUS_CALCULATION_IS_ACTIVE)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "adaptive gravitational softening (AGS_KERNELRADIUS_CALCULATION_IS_ACTIVE)"
+#elif defined(GRAIN_FLUID)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GRAIN_FLUID"
+#elif defined(GRAIN_EVOLUTION)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GRAIN_EVOLUTION"
+#elif defined(METALS_EXACT_PAIRWISE_EXCHANGE)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "METALS_EXACT_PAIRWISE_EXCHANGE"
+#elif defined(CRFLUID_INJECTION_AT_SHOCKS)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "CRFLUID_INJECTION_AT_SHOCKS"
+#elif defined(TRANSPORT_SUBCYCLE)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "TRANSPORT_SUBCYCLE"
+#endif
+
+static int particle_storage_in_sycl_host_usm(void)
+{
+#if defined(KOKKOS_ENABLE_SYCL) && !defined(PARTICLE_RECORDS_HOST_MEMORY_BLOCKER)
+    if(gizmo_gpu_default_space_is_host()) {return 0;}
+#if defined(GPU_PARTICLE_STORAGE_PLACEMENT)
+    return (GPU_PARTICLE_STORAGE_PLACEMENT != PARTICLE_STORAGE_PLACEMENT_NONE &&
+            GPU_PARTICLE_STORAGE_PLACEMENT != PARTICLE_STORAGE_PLACEMENT_DEVICE) ? 1 : 0;
+#else
+    return 1;
+#endif
+#else
+    return 0;
+#endif
+}
+
+/* 0 when the particle records are in memory the device cannot update atomically (pinned host memory, see above): device
+ * kernels must then not use atomics on P[] or CellP[] and hand such updates to the host instead. */
+extern "C" int gizmo_particle_storage_device_atomics_ok(void)
+{
+    return particle_storage_in_sycl_host_usm() ? 0 : 1;
+}
+
+/* Said once, at the first bulk allocation, on a SYCL build. */
+static void particle_storage_report_sycl_choice(int host_usm, size_t nbytes, const char *label)
+{
+#if defined(KOKKOS_ENABLE_SYCL)
+    static int reported = 0;
+    if(reported || ThisTask != 0 || gizmo_gpu_default_space_is_host()) {return;}
+    reported = 1;
+    if(host_usm)
+    {
+        printf("Particle storage: the particle records are in pinned host memory; device kernels read them across the bus and "
+               "hand atomic updates to the host (rank 0's first buffer: %g MByte of %s).\n",
+               (double) nbytes / (1024.0 * 1024.0), label ? label : "particle records");
+    }
+    else
+    {
+#if defined(PARTICLE_RECORDS_HOST_MEMORY_BLOCKER)
+        printf("Particle storage: the particle records are in shared memory, which migrates at kernel launches after host writes, "
+               "because %s updates other particles' records atomically from the device.\n", PARTICLE_RECORDS_HOST_MEMORY_BLOCKER);
+#else
+        printf("Particle storage: the particle records are in shared memory (GPU_PARTICLE_STORAGE_PLACEMENT).\n");
+#endif
+    }
+    fflush(stdout);
+#else
+    (void) host_usm; (void) nbytes; (void) label;
+#endif
+}
+
 extern "C" void *gpu_particles_uvm_alloc_zero_tail(size_t nbytes, size_t zero_from, const char *label, size_t particle_arena_bytes)
 {
     if(nbytes == 0) {return NULL;}
@@ -1239,10 +1330,16 @@ extern "C" void *gpu_particles_uvm_alloc_zero_tail(size_t nbytes, size_t zero_fr
        (allocate.cc alloc_fail_local) fires instead of a hard terminate. The label
        names the buffer in the Kokkos allocation stream and any future OOM message. */
     void *p = NULL;
-    try { p = Kokkos::kokkos_malloc<GIZMO_KOKKOS_SHARED_SPACE>(label ? label : "particle_soa_unlabeled", nbytes); }
+    const int host_usm = (particle_arena_bytes != 0) && particle_storage_in_sycl_host_usm();
+    try {
+        p = host_usm ? Kokkos::kokkos_malloc<GIZMO_KOKKOS_PINNED_HOST_SPACE>(label ? label : "particle_soa_unlabeled", nbytes)
+                     : Kokkos::kokkos_malloc<GIZMO_KOKKOS_SHARED_SPACE>(label ? label : "particle_soa_unlabeled", nbytes);
+    }
     catch(const std::exception &) { return NULL; }
     if(p) {
-        particle_storage_apply_placement(p, nbytes, particle_arena_bytes);
+        if(particle_arena_bytes != 0) {particle_storage_report_sycl_choice(host_usm, nbytes, label);}
+        if(host_usm) {particle_storage_placement_record(p, nbytes, PARTICLE_STORAGE_PLACEMENT_HOST);}
+        else         {particle_storage_apply_placement(p, nbytes, particle_arena_bytes);}
         const size_t zstart = (zero_from < nbytes) ? zero_from : nbytes;
         const size_t zbytes = nbytes - zstart;
         if(zbytes > 0) {
@@ -2627,6 +2724,13 @@ extern "C" void gpu_particles_uvm_free(void *ptr)
         for(auto &r : particle_storage_placements) {if(r.buffer == ptr) {r.buffer = NULL; r.bytes = 0; r.placement = PARTICLE_STORAGE_PLACEMENT_NONE;}}
 #if defined(KOKKOS_ENABLE_CUDA)
         if(system_particle_release(ptr)) {return;}
+#elif defined(KOKKOS_ENABLE_SYCL)
+        if(particle_storage_in_sycl_host_usm() &&
+           sycl::get_pointer_type(ptr, Kokkos::DefaultExecutionSpace().sycl_queue().get_context()) == sycl::usm::alloc::host)
+        {
+            Kokkos::kokkos_free<GIZMO_KOKKOS_PINNED_HOST_SPACE>(ptr);   /* bulk particle records, see particle_storage_in_sycl_host_usm */
+            return;
+        }
 #endif
         Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(ptr);
     }

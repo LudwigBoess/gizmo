@@ -583,6 +583,7 @@ void gx_touched_set_retire(int owner);
 long long gx_touched_set_refused_epochs(void);
 long long gx_touched_set_retire_faults(void);
 struct GxTouchedSet gx_touched_set_view(void);
+struct GxTouchedSet gx_touched_set_record_access_only(void);
 void gx_touched_set_drift_and_mark(integertime time1,
                                    void (*on_drifted)(const int *, int, void *) = NULL,
                                    void *on_drifted_ctx = NULL);

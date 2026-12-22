@@ -27,6 +27,11 @@ struct WakeupDirtyDeviceView {
     unsigned int  *blk;
     int           *queue;
     int            queue_cap;
+    /* Set only where device kernels must not update the particle records atomically
+     * (gizmo_particle_storage_device_atomics_ok() == 0): a device-side int per particle the
+     * kernels raise instead of P[j].wakeup, folded into P[j].wakeup on the host after the
+     * kernel by the loop that set it. */
+    int           *pending = nullptr;
 };
 
 static inline int wakeup_sidecar_block_count(int n)

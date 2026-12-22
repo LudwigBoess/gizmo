@@ -447,7 +447,8 @@ void hydro_core_meshless_compute_pair(
         if(cbe_out.set_wakeup_j) {
             const int wakeup_val = wakeup_flag_from_timebin(local.TimeBin);
             struct particle_data *P_wakeup = (P_write != nullptr) ? P_write : P;
-            HYDRO_ATOMIC_MAX(&P_wakeup[j].wakeup, wakeup_val);
+            if(WakeupDirty_view.pending) {HYDRO_ATOMIC_MAX(&WakeupDirty_view.pending[j], wakeup_val);}
+            else                         {HYDRO_ATOMIC_MAX(&P_wakeup[j].wakeup, wakeup_val);}
             if(NeedToWakeup_flag) HYDRO_ATOMIC_STORE(NeedToWakeup_flag, 1);
             wakeup_sidecar_mark_device(WakeupDirty_view, j);
         }

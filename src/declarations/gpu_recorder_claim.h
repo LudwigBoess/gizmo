@@ -68,7 +68,8 @@ gx_touched_set_claim_in(const struct GxTouchedSet &ts, int j, int owner, int *an
  * (Spec::keeps_neighbour_mass_positive) and only on a device walk, where the verdicts live; otherwise Mass
  * is read at every visit.  Mass is read atomically because a pair kernel that deposits mass into its
  * neighbours may be adding to this one from another lane at this moment; such a deposit is positive, so
- * it cannot change the answer. */
+ * it cannot change the answer.  Records in memory the device cannot access atomically (ts.plain_record_loads) are never
+ * updated atomically from the device either, so there the plain load is exact. */
 KOKKOS_INLINE_FUNCTION bool
 gx_candidate_has_mass(const struct GxTouchedSet &ts, int use_verdict, const struct particle_data *P, int j)
 {
@@ -76,7 +77,7 @@ gx_candidate_has_mass(const struct GxTouchedSet &ts, int use_verdict, const stru
     const unsigned int v = kept ? Kokkos::atomic_load(&ts.mass_verdict[j]) : 0u;
     if(kept && v == ts.gen) {return true;}
     if(kept && v == (ts.gen | GX_MASS_VERDICT_NONE)) {return false;}
-    const bool has_mass = (Kokkos::atomic_load(&P[j].Mass) > 0);
+    const bool has_mass = ((ts.plain_record_loads ? P[j].Mass : Kokkos::atomic_load(&P[j].Mass)) > 0);
     if(kept) {Kokkos::atomic_compare_exchange(&ts.mass_verdict[j], v, has_mass ? ts.gen : (ts.gen | GX_MASS_VERDICT_NONE));}
     return has_mass;
 }

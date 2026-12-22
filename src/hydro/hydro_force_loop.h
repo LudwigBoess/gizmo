@@ -112,6 +112,9 @@ struct HydroForceNeighborData
     int                  *TimeBinActive_ptr;    /* evaluating ctx UVM */
     int                  *need_wakeup_ptr;      /* evaluating ctx UVM */
     WakeupDirtyDeviceView wakeup_dirty;          /* 2-level + queue wakeup dirty sidecar */
+#ifdef HYDRO_MESHLESS_FINITE_VOLUME
+    MyDouble             *dMass_shadow;         /* evaluating ctx: per-particle mass flux to fold into CellP[].dMass, or nullptr */
+#endif
 };
 
 /* DeviceContext extension. UVM pointers backing the per-call scratch the
@@ -123,6 +126,15 @@ struct HydroForceDeviceContext : NeighborLoopDeviceContextBase
     int  *TimeBinActive_uvm;   /* UVM int[TIMEBINS]; populate copies from host */
     int  *need_wakeup_uvm;     /* UVM int[1]; populate inits to 0 */
     WakeupDirtyDeviceView wakeup_dirty;          /* 2-level + queue wakeup dirty sidecar (global UVM) */
+    /* Where device kernels must not update the particle records atomically
+     * (gizmo_particle_storage_device_atomics_ok() == 0) the pair body's neighbour writes go to
+     * device arrays of shadow_n entries instead -- the wakeup raises to wakeup_dirty.pending, the
+     * MFV mass flux to dMass_shadow -- and cleanup_device_context folds them into P[]/CellP[],
+     * before the ghost writeback reads them. */
+    int   shadow_n;
+#ifdef HYDRO_MESHLESS_FINITE_VOLUME
+    MyDouble *dMass_shadow;
+#endif
 #if defined(GALSF_ISMDUSTCHEM_MODEL) && (defined(TURB_DIFF_METALS) || (defined(METALS) && defined(HYDRO_MESHLESS_FINITE_VOLUME)))
     /* UVM double[num_active * NUM_ISMDUSTCHEM_PASSIVE_SCALARS]; host-precomputed
      * per-active passive scalars (legacy density_gpu.cc:169-188). nullptr when
@@ -556,6 +568,9 @@ struct HydroForceSpec
         nb.TimeBinActive_ptr  = ctx.TimeBinActive_uvm;
         nb.need_wakeup_ptr    = ctx.need_wakeup_uvm;
         nb.wakeup_dirty       = ctx.wakeup_dirty;
+#ifdef HYDRO_MESHLESS_FINITE_VOLUME
+        nb.dMass_shadow       = ctx.dMass_shadow;
+#endif
         return nb;
     }
 
@@ -602,7 +617,11 @@ struct HydroForceSpec
             neighbor.TimeBinActive_ptr,
             neighbor.need_wakeup_ptr,
             neighbor.wakeup_dirty, HYDRO_PAIR_HYDRO_PASS, nullptr,
-            active.precomp, nullptr, neighbor.P_write);
+            active.precomp, nullptr, neighbor.P_write
+#ifdef HYDRO_MESHLESS_FINITE_VOLUME
+            , neighbor.dMass_shadow
+#endif
+            );
     }
 
     /* Host writebacks (post-dispatch). Body in hydro_force_loop.cc.
