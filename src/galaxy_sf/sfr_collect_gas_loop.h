@@ -20,7 +20,9 @@
 #include "../mesh/neighbor_loop_runner.h"
 #include "../mesh/mode_b_local_walker.h"
 
-typedef __int128 ssc_i128; /* fixed-point metal and momentum sums; sums of quanta over many donors or stars */
+#include "../declarations/gpu_int128.h"
+
+typedef gizmo_int128 ssc_i128; /* fixed-point metal and momentum sums; sums of quanta over many donors or stars */
 #ifdef METALS
 #define SSC_NZ NUM_METAL_SPECIES
 #else
@@ -225,7 +227,7 @@ struct SscGrantSpec : SscSpecBase {
         if(d == nullptr) {return;}
         const ssc_i128 R = ((ssc_i128)d->request_hi << 32) + (ssc_i128)d->request_lo;
         long long A = (long long)floor(0.5 * m_cur / cs.mu); if(A > q) {A = q;}  /* half the current mass, above the floor */
-        long long g = (R <= A) ? r : (long long)(((ssc_i128)r * (ssc_i128)A) / R); /* r, A < 2^53 */
+        long long g = (R <= A) ? r : gizmo_int128_div_small((ssc_i128)r * (ssc_i128)A, R); /* r, A < 2^53 */
         if(g <= 0) {return;}
         Kokkos::atomic_add(&d->grant_this_pass, g);
         long long w = Kokkos::atomic_fetch_add(cs.n_records, 1LL);
