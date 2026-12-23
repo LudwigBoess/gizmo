@@ -4960,10 +4960,12 @@ static void run_mode_a(const neighbor_loop_args& args, const double *radii)
             try {
                 TeamKernel probe{ctx, d_actives, d_accums, offsets, neighbors, nullptr, nullptr, 0, cs};
                 team_width = nlr_mode_a_team_width<Spec>(probe, N, gnl.total_pairs);
-            } catch(const std::exception &) {
+            } catch(const std::exception &e) {
                 probe_exc = 1;
-                gizmo_request_controlled_stop(7711, "run_mode_a: team_width occupancy query failed",
-                                              __FILE__, __LINE__, __FUNCTION__);
+                char pmsg[256];
+                snprintf(pmsg, sizeof(pmsg), "run_mode_a: team_width occupancy query failed (%s): %s",
+                         Spec::loop_name, e.what());
+                gizmo_request_controlled_stop(7711, pmsg, __FILE__, __LINE__, __FUNCTION__);
             }
         }
     }
