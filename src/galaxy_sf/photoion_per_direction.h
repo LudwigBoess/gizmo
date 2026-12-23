@@ -104,7 +104,7 @@ struct PiHistSpec {
         if(!pi_cell(a.src, *nb.neighbor_particle, nb.neighbor_cell, cs, &r, &pix, &bill)) {return;}
         if(nb.neighbor_cell->PhotoionizedUntil > cs.ti) {return;} /* marked in this solve by a source before this one */
         double u = bill / a.src.S_pix * PI_BIN_UNIT;
-        long long iu = (u >= (double)PI_BIN_MAX) ? PI_BIN_MAX : (long long)llround(u);
+        long long iu = (u >= (double)PI_BIN_MAX) ? PI_BIN_MAX : (long long)round(u); /* round(), not llround(): no llround in Intel GPU device code */
         int b = (int)(r * PI_NBIN / a.src.R); if(b >= PI_NBIN) {b = PI_NBIN - 1;}
         b += pix * PI_NBIN;
         out.cost[b] = pi_sat_add(out.cost[b], iu); if(r < out.rmin[b]) {out.rmin[b] = r;}
