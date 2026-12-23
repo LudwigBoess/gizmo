@@ -1192,40 +1192,19 @@ extern "C" int gpu_particles_uvm_copy_bytes(void *dst, const void *src, size_t n
  * per allocation plus ~5 GB/s) and faults device-resident pages back on the next host touch, and memory advice changes
  * neither; host loops write the records every step, so shared records cost both migrations at nearly every launch. Pinned
  * host memory removes both, but the device cannot update it atomically: device kernels then read and write the records
- * plainly, and the updates they would make atomically go to device-side arrays the host folds in afterwards
- * (gizmo_particle_storage_device_atomics_ok). The modules below still update other particles' records atomically from
- * the device, so a build that has one keeps shared records. GPU_PARTICLE_STORAGE_PLACEMENT set to NONE or DEVICE keeps
- * shared records too. */
-#if defined(GALSF_FB_THERMAL)
-#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GALSF_FB_THERMAL"
-#elif defined(GALSF_FB_MECHANICAL)
-#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GALSF_FB_MECHANICAL"
-#elif defined(GALSF_FB_FIRE_RT_LOCALRP)
-#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GALSF_FB_FIRE_RT_LOCALRP"
-#elif defined(GALSF_RESOLVEDISM_RADPRESSURE)
-#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GALSF_RESOLVEDISM_RADPRESSURE"
-#elif defined(GALSF_RESOLVEDISM_PHOTOION_PER_DIRECTION)
-#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GALSF_RESOLVEDISM_PHOTOION_PER_DIRECTION"
-#elif defined(GALSF_RESOLVEDISM_SAMPLE_IMF)
-#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GALSF_RESOLVEDISM_SAMPLE_IMF"
-#elif defined(RT_SOURCE_INJECTION)
-#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "RT_SOURCE_INJECTION"
-#elif defined(CBE_INTEGRATOR_RAD_OWN_MESH)
-#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "CBE_INTEGRATOR_RAD_OWN_MESH"
-#elif defined(SINK_PARTICLES)
-#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "SINK_PARTICLES"
-#elif defined(AGS_KERNELRADIUS_CALCULATION_IS_ACTIVE)
-#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "adaptive gravitational softening (AGS_KERNELRADIUS_CALCULATION_IS_ACTIVE)"
-#elif defined(GRAIN_FLUID)
-#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GRAIN_FLUID"
-#elif defined(GRAIN_EVOLUTION)
+ * plainly, the hydro neighbour updates go to device-side arrays the host folds in afterwards, and the loops that update
+ * other particles' records atomically run on the host walker (gizmo_particle_storage_device_atomics_ok,
+ * nlr_spec_updates_neighbour_records). The options below still update records atomically from device kernels that are
+ * not handled that way, so a build that has one keeps shared records. GPU_PARTICLE_STORAGE_PLACEMENT set to NONE or
+ * DEVICE keeps shared records too. */
+#if defined(GRAIN_EVOLUTION)
 #define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "GRAIN_EVOLUTION"
 #elif defined(METALS_EXACT_PAIRWISE_EXCHANGE)
 #define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "METALS_EXACT_PAIRWISE_EXCHANGE"
-#elif defined(CRFLUID_INJECTION_AT_SHOCKS)
-#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "CRFLUID_INJECTION_AT_SHOCKS"
 #elif defined(TRANSPORT_SUBCYCLE)
 #define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "TRANSPORT_SUBCYCLE"
+#elif defined(AGS_KERNELRADIUS_CALCULATION_IS_ACTIVE) && defined(CBE_NEIGHBOUR_CORRIDOR)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "adaptive gravitational softening on the CBE neighbour corridor (CBE_NEIGHBOUR_CORRIDOR)"
 #endif
 
 static int particle_storage_in_sycl_host_usm(void)

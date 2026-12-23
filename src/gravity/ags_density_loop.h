@@ -328,6 +328,7 @@ struct AgsDensitySpec {
      * ==================================================================== */
 
     static constexpr const char *loop_name = "ags_density";
+    static constexpr bool updates_neighbour_records = true;   /* the wakeups, atomically into the neighbours (nlr_spec_updates_neighbour_records) */
     static constexpr bool keeps_neighbour_mass_positive = true;   /* its only neighbour writes are the wakeup flags */
     static constexpr ModeBEvalOMP modeb_eval_omp = ModeBEvalOMP::EpsilonAtomic; /* EpsilonAtomic: only j-writes are gated atomic_max(wakeup)+atomic_or(need_wakeup), both order-invariant, no read-back */
     static constexpr bool writeback_writes_only_own_particle = true;   /* the writeback writes nothing: after_iter writes the active's own P[i] fields */

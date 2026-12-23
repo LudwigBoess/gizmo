@@ -1404,9 +1404,19 @@ KOKKOS_INLINE_FUNCTION void cr_atomic_add(T *ptr, double val)
 KOKKOS_INLINE_FUNCTION double CR_calculate_adiabatic_gasCR_exchange_term(int i, double dt_entr,
     double gamma_minus_eCR_tmp, int mode, struct particle_data *pp, struct gas_cell_data *cell);
 
+/* Accumulation into a CR field of one cell: atomic unless the caller is the only thread updating that cell. */
+template <class T>
+KOKKOS_INLINE_FUNCTION void cr_add_to_cell(bool exclusive, T *ptr, double val)
+{
+    if(exclusive) {*ptr += (T)val;} else {cr_atomic_add(ptr, val);}
+}
+
 /* utility routine which handles the numerically-necessary parts of the CR 'injection' for you; here 'injection_velocity' should be in physical (not comoving) units */
 /* mode: -1 = instantaneous injection (evolved and predicted copies together); 0 = kick (evolved copies and CR number); 1 = drift (predicted copies only) */
-KOKKOS_INLINE_FUNCTION void inject_cosmic_rays(double CR_energy_to_inject, double injection_velocity, int source_type, int target, double *dir, struct particle_data *pp, struct gas_cell_data *cell, int mode, bool inject_net_flux)
+/* exclusive_target: the calling thread is the only one updating cell[target] (a pass over the cells injecting into each
+   one's own record), so the update needs no atomic -- which matters where the records are memory the device cannot update
+   atomically. Sources depositing into neighbours leave it false. */
+KOKKOS_INLINE_FUNCTION void inject_cosmic_rays(double CR_energy_to_inject, double injection_velocity, int source_type, int target, double *dir, struct particle_data *pp, struct gas_cell_data *cell, int mode, bool inject_net_flux, bool exclusive_target)
 {
     if(CR_energy_to_inject <= 0) {return;}
     double f_injected[N_CR_PARTICLE_BINS]; f_injected[0]=1; int k_CRegy;
@@ -1431,10 +1441,10 @@ KOKKOS_INLINE_FUNCTION void inject_cosmic_rays(double CR_energy_to_inject, doubl
 #endif
         double gamma_one = slope_inj + 1., xm_gamma_one = pow(xm, gamma_one), xp_gamma_one = pow(xp, gamma_one); // variables below
         double ntot_inj = (dEcr / E_GeV) * ((gamma_one + egy_slopemode) / (gamma_one)) * (xp_gamma_one - xm_gamma_one) / (xp_gamma_one*xp_e - xm_gamma_one*xm_e); // injected number in bin
-        if(mode != 1) {cr_atomic_add(&cell[target].CosmicRay_Number_in_Bin[k_CRegy], ntot_inj);} // simply update injected number. needs to be done thread-safely, but since the above routines dont depend on this, it should be safe to do here.
+        if(mode != 1) {cr_add_to_cell(exclusive_target, &cell[target].CosmicRay_Number_in_Bin[k_CRegy], ntot_inj);} // simply update injected number. needs to be done thread-safely, but since the above routines dont depend on this, it should be safe to do here.
 #endif
-        if(mode != 1) {cr_atomic_add(&cell[target].CosmicRayEnergy[k_CRegy], dEcr);} // update injected CR energy. needs to be done thread-safely, but since the above routines dont depend on this, it should be safe to do here.
-        if(mode != 0) {cr_atomic_add(&cell[target].CosmicRayEnergyPred[k_CRegy], dEcr);} // update injected CR energy. needs to be done thread-safely, but since the above routines dont depend on this, it should be safe to do here.
+        if(mode != 1) {cr_add_to_cell(exclusive_target, &cell[target].CosmicRayEnergy[k_CRegy], dEcr);} // update injected CR energy. needs to be done thread-safely, but since the above routines dont depend on this, it should be safe to do here.
+        if(mode != 0) {cr_add_to_cell(exclusive_target, &cell[target].CosmicRayEnergyPred[k_CRegy], dEcr);} // update injected CR energy. needs to be done thread-safely, but since the above routines dont depend on this, it should be safe to do here.
         double dir_mag=0, flux_mag=dEcr * CRFLUID_REDUCED_C_CODE(k_CRegy); Vec3<double> dir_to_use={}; int k;
         if(!inject_net_flux) {continue;} /* shock acceleration injects an isotropic population in the local shock frame */
 #ifdef MAGNETIC
@@ -1448,8 +1458,8 @@ KOKKOS_INLINE_FUNCTION void inject_cosmic_rays(double CR_energy_to_inject, doubl
         if(dir_mag <= 0) {dir_to_use[0]=0; dir_to_use[1]=0; dir_to_use[2]=1; dir_mag=1;}
         for(k=0;k<3;k++) {
             double dflux=flux_mag*dir_to_use[k]/sqrt(dir_mag);
-            if(mode != 1) {cr_atomic_add(&cell[target].CosmicRayFlux[k_CRegy][k], dflux);} // update injected CR energy. needs to be done thread-safely, but since the above routines dont depend on this, it should be safe to do here.
-            if(mode != 0) {cr_atomic_add(&cell[target].CosmicRayFluxPred[k_CRegy][k], dflux);} // update injected CR energy. needs to be done thread-safely, but since the above routines dont depend on this, it should be safe to do here.
+            if(mode != 1) {cr_add_to_cell(exclusive_target, &cell[target].CosmicRayFlux[k_CRegy][k], dflux);} // update injected CR energy. needs to be done thread-safely, but since the above routines dont depend on this, it should be safe to do here.
+            if(mode != 0) {cr_add_to_cell(exclusive_target, &cell[target].CosmicRayFluxPred[k_CRegy][k], dflux);} // update injected CR energy. needs to be done thread-safely, but since the above routines dont depend on this, it should be safe to do here.
         }
     }
     return;
@@ -1465,7 +1475,7 @@ KOKKOS_INLINE_FUNCTION void cosmic_ray_inject_from_resolved_shocks(int i, double
     if(cell[i].DtCREgyNewInjectionFromShocks > 0)
     {
         Vec3<double> dir = -cell[i].Gradients.Pressure; /* initial flux direction down pressure gradient */
-        inject_cosmic_rays(cell[i].DtCREgyNewInjectionFromShocks * dt_entr, 1000./UNIT_VEL_IN_KMS, 2, i, &dir[0], pp, cell, mode, true);
+        inject_cosmic_rays(cell[i].DtCREgyNewInjectionFromShocks * dt_entr, 1000./UNIT_VEL_IN_KMS, 2, i, &dir[0], pp, cell, mode, true, true);
     }
 #endif
 }
@@ -1476,7 +1486,7 @@ KOKKOS_INLINE_FUNCTION void cosmic_ray_inject_from_resolved_shocks(int i, double
 KOKKOS_INLINE_FUNCTION void cr_shock_deposit_paid_energy(int i, double energy, struct particle_data *pp, struct gas_cell_data *cell)
 {
     auto &crossing = cell[i].CRShock;
-    inject_cosmic_rays(energy, crossing.speed, 2, i, nullptr, pp, cell, -1, false);
+    inject_cosmic_rays(energy, crossing.speed, 2, i, nullptr, pp, cell, -1, false, true);
     crossing.remaining = DMAX(0., crossing.remaining - energy);
     crossing.accepted_expiry = DMAX(crossing.accepted_expiry, crossing.expiry);
 }
@@ -1690,7 +1700,7 @@ KOKKOS_INLINE_FUNCTION double CosmicRay_Update_DriftKick(int i, double dt_entr, 
 #endif
         if((pp[i].ID != All.SpawnedWindCellID) || (vmag < ((double)(SINK_CR_INJECTION_AT_TERMINATION))*v_outflow_fast_forinjection)) {
             Vec3<double> dir = -cell[i].Gradients.Pressure; /* initial flux direction down pressure gradient */
-            inject_cosmic_rays(cell[i].Sink_CR_Energy_Available_For_Injection, v_outflow_fast_forinjection, 5, i, &dir[0], pp, cell, -1, true); /* inject the energy */
+            inject_cosmic_rays(cell[i].Sink_CR_Energy_Available_For_Injection, v_outflow_fast_forinjection, 5, i, &dir[0], pp, cell, -1, true, true); /* inject the energy */
             cell[i].Sink_CR_Energy_Available_For_Injection = 0;  // reset its value to nil, now that it has been injected
         }
     }

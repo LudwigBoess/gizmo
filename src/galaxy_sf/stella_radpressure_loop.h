@@ -80,6 +80,7 @@ static void stella_radp_pair(const StellaRadpLocalIn& s, int iter, double cf_ati
 
 struct StellaRadpSpec {
     static constexpr const char *loop_name = "stellaradp";
+    static constexpr bool updates_neighbour_records = true;   /* the radiation-pressure momentum and wakeups, atomically into the gas neighbours (nlr_spec_updates_neighbour_records) */
     static constexpr bool keeps_neighbour_mass_positive = true;   /* kicks only, no mass */
     static constexpr ModeBEvalOMP modeb_eval_omp = ModeBEvalOMP::EpsilonAtomic; /* several stars may kick one cell: atomic adds, never read back */
     static constexpr bool after_iter_host_parallel_safe = true;   /* after_iter writes only per_active_local[call_slot] */

@@ -82,6 +82,7 @@ struct GrainBackrxNeighborData {
 
 struct GrainBackrxSpec {
     static constexpr const char *loop_name = "grain_backrx";
+    static constexpr bool updates_neighbour_records = true;   /* the grain back-reaction, atomically into the gas neighbours (nlr_spec_updates_neighbour_records) */
     static constexpr bool keeps_neighbour_mass_positive = false;  /* condensation can subtract gas mass */
     static constexpr ModeBEvalOMP modeb_eval_omp = ModeBEvalOMP::EpsilonAtomic; /* EpsilonAtomic: drag back-reaction atomic_add(Pj.Vel/dp)+atomic_min(AccelTimeMin), stable Pj snapshot, no read-back -> ulp */
 

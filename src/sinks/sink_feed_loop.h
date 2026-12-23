@@ -523,6 +523,7 @@ struct SinkFeedSpec {
      * ==================================================================== */
 
     static constexpr const char *loop_name = "sink_feed";
+    static constexpr bool updates_neighbour_records = true;   /* the swallow claims and injected energy, atomically into the neighbours (nlr_spec_updates_neighbour_records) */
     static constexpr int          modeb_omp_work_per_active = 64; /* symmetric all-types sink walks touch ~10^3-10^4 candidates/sink */
     static constexpr ModeBEvalOMP modeb_eval_omp = ModeBEvalOMP::EpsilonAtomic; /* the claim commits by atomic_max, so contending claims resolve to the largest sink ID whatever order they arrive in; the sink-sink branch still tests the SwallowID it read at entry, so a claim already committed by a smaller sink can cause a larger one to decline -- accepted, at the level of which of two eligible sinks wins a merger this step; the other j-writes are order-independent atomics */
 #if defined(SINK_SWALLOWGAS) && !defined(SINK_GRAVCAPTURE_GAS)

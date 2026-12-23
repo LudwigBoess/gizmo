@@ -393,6 +393,7 @@ static void radfb_rp_pair_kick(
  * ========================================================================== */
 struct RadFBRPSpec {
     static constexpr const char *loop_name = "radfbrp";
+    static constexpr bool updates_neighbour_records = true;   /* the radiation-pressure momentum, atomically into the gas neighbours (nlr_spec_updates_neighbour_records) */
     static constexpr bool keeps_neighbour_mass_positive = true;   /* its neighbour writes are velocity/momentum kicks only */
     static constexpr ModeBEvalOMP modeb_eval_omp = ModeBEvalOMP::EpsilonAtomic; /* EpsilonAtomic: iter-1 kicks atomic_add Pj.Vel/Cj.VelPred/Pj.dp, pair-keyed RNG + staged wt_sum order-indep, never read back -> ulp */
     static constexpr int          modeb_omp_work_per_active = 64; /* RtauMax searches ~10^3-10^4 gas cells/source (~100x standard 1*h_i); thread even small firing-star counts (N >= 2) */

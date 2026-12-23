@@ -6507,7 +6507,20 @@ void run_neighbor_loop(const neighbor_loop_args& args_in)
      * a corridor consumer sets this to force coherent Mode A or Mode B across the
      * whole hydro corridor (cellcorrections/gradients/hydro_force), the per-call
      * override wins so corridor coherence is enforced, not advisory. */
-    const NlrForceMode force_mode = args.dispatch_override;
+    NlrForceMode force_mode = args.dispatch_override;
+    if(nlr_spec_kept_on_host_walker<Spec>()) {
+        if(force_mode == NlrForceMode::A) {
+            if(ThisTask == 0) {
+                fprintf(stderr, "[run_neighbor_loop<%s>] FATAL: the loop updates its neighbours' particle records on the device, "
+                        "which this build keeps in host memory the device cannot update atomically, and its caller forces "
+                        "the device path (Mode A).\n", Spec::loop_name);
+                fflush(stderr);
+            }
+            endrun(7311);
+            return;
+        }
+        force_mode = NlrForceMode::B;
+    }
     const bool force_a   = (force_mode == NlrForceMode::A);
     const bool force_b   = (force_mode == NlrForceMode::B);
 
@@ -11077,7 +11090,20 @@ void run_neighbor_loop_iterative(const neighbor_loop_args_iterative& args_in)
      * mechfb, etc.) generally won't set dispatch_override since the
      * corridor mode flows through cellcorrections/gradients/hydro_force; preserved
      * here for completeness and future use. */
-    const NlrForceMode force_mode = args.dispatch_override;
+    NlrForceMode force_mode = args.dispatch_override;
+    if (nlr_spec_kept_on_host_walker<Spec>()) {
+        if (force_mode == NlrForceMode::A) {
+            if (ThisTask == 0) {
+                fprintf(stderr, "[run_neighbor_loop_iterative<%s>] FATAL: the loop updates its neighbours' particle records on "
+                        "the device, which this build keeps in host memory the device cannot update atomically, and its "
+                        "caller forces the device path (Mode A).\n", Spec::loop_name);
+                fflush(stderr);
+            }
+            endrun(7311);
+            return;
+        }
+        force_mode = NlrForceMode::B;
+    }
     DispatchPath path;
     /* Global active-particle sum across all ranks (from the dispatch Allreduce),
      * 64-bit since it can exceed 2^31; -1 = not computed (force-A cheap path).

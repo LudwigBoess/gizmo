@@ -113,6 +113,7 @@ struct PiHistSpec {
 static_assert(nlr_mode_a_pair_policy<PiHistSpec>() == ModeAPairAssignment::RowSerial || 4 * sizeof(PiHistOut) + 16 <= 49152, "CUDA team reduction: 4 accumulators and 16 bytes must fit into 48 kB");
 struct PiMarkSpec : PiHistSpec {
     static constexpr const char *loop_name = "photoion_per_direction_mark";
+    static constexpr bool updates_neighbour_records = true;   /* the photoionised mark, atomically into the gas neighbours (nlr_spec_updates_neighbour_records) */
     static constexpr ModeBEvalOMP modeb_eval_omp = ModeBEvalOMP::EpsilonAtomic; /* writes the mark by an integer maximum */
     static constexpr bool keeps_neighbour_mass_positive = true; /* its only neighbour write is the mark */
     using AccumData = PiLedgerOut;

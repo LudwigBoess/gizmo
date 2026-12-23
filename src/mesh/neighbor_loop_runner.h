@@ -708,6 +708,29 @@ struct nlr_spec_needs_live_neighbours<Spec, std::void_t<decltype(Spec::needs_liv
 template <typename Spec>
 constexpr bool nlr_spec_needs_live_neighbours_v = nlr_spec_needs_live_neighbours<Spec>::value;
 
+/* Optional Spec::updates_neighbour_records (bool): the pair kernel updates other particles' records (P[j],
+ * CellP[j]) with device atomics. Where the device cannot update the records atomically
+ * (gizmo_particle_storage_device_atomics_ok() == 0: the records are in pinned host memory) such a loop is
+ * answered by the host walker (Mode B), which evaluates on the device only for device-resident records;
+ * a caller that forces Mode A for it cannot be served there and stops the run. Absent means false. */
+template <typename Spec, typename = void>
+struct nlr_spec_updates_neighbour_records : std::false_type {};
+template <typename Spec>
+struct nlr_spec_updates_neighbour_records<Spec, std::void_t<decltype(Spec::updates_neighbour_records)>>
+    : std::integral_constant<bool, Spec::updates_neighbour_records> {};
+template <typename Spec>
+constexpr bool nlr_spec_updates_neighbour_records_v = nlr_spec_updates_neighbour_records<Spec>::value;
+
+/* Whether this loop must run on the host walker on this build (see nlr_spec_updates_neighbour_records). The same
+ * on every rank: it follows from the build and the Spec only. */
+extern "C" int gizmo_particle_storage_device_atomics_ok(void);   /* system/gpu_particles_arena.cc */
+template <typename Spec>
+inline bool nlr_spec_kept_on_host_walker(void)
+{
+    if constexpr (nlr_spec_updates_neighbour_records_v<Spec>) {return gizmo_particle_storage_device_atomics_ok() == 0;}
+    else {return false;}
+}
+
 /* Optional Spec::writes_neighbour_motion: the pair kernel changes a
  * NEIGHBOUR's velocity (or another input of particle_motion_speed_bound).
  * Every index that bounds particle motion -- the tree's nodes, the owned tile

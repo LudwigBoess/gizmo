@@ -135,6 +135,7 @@ struct CbeRadReturnNeighbor : CbeRadAmbientNeighbor {
 struct CbeRadReturnAccum { char unused[4]; };
 struct CbeRadGasReturnSpec {
     static constexpr const char *loop_name="cbe_rad_gas_return";
+    static constexpr bool updates_neighbour_records = true;   /* the returned packet energy and momentum, atomically into the gas neighbours (nlr_spec_updates_neighbour_records) */
     static constexpr ModeBEvalOMP modeb_eval_omp=ModeBEvalOMP::EpsilonAtomic;
     static constexpr int search_mode=MODE_B_SEARCH_ONEWAY; static constexpr unsigned int neighbor_type_mask=1u;
     static constexpr mode_b_radius_policy_t radius_policy=MODE_B_RADIUS_DEFAULT;

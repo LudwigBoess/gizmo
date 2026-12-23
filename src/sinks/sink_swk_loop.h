@@ -653,6 +653,7 @@ struct SinkSwkSpec {
      * ==================================================================== */
 
     static constexpr const char *loop_name = "sink_swk";
+    static constexpr bool updates_neighbour_records = true;   /* the swallowed and kicked mass, momentum and energy, atomically into the neighbours (nlr_spec_updates_neighbour_records) */
     static constexpr int          modeb_omp_work_per_active = 64; /* symmetric all-types sink walks touch ~10^3-10^4 candidates/sink */
     static constexpr ModeBEvalOMP modeb_eval_omp = ModeBEvalOMP::EpsilonAtomic; /* a cell is drained only by the one sink whose ID it carries in SwallowID, so the read-then-add on its mass has a single writer; the kicks to unswallowed neighbours are order-independent atomics */
 

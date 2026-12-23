@@ -565,6 +565,7 @@ struct AgsForceSpec {
      * ==================================================================== */
 
     static constexpr const char *loop_name = "ags_force";
+    static constexpr bool updates_neighbour_records = true;   /* the pair momenta, interaction counts and wakeups, atomically into the neighbours (nlr_spec_updates_neighbour_records) */
 #if (defined(GRAIN_EVOLUTION) && (GRAIN_EVOLUTION & 1)) || (defined(CBE_INTEGRATOR_OWN_MESH) && (defined(OUTPUT_ADDITIONAL_RUNINFO) || defined(CBE_INTEGRATOR_OUTPUT_MOREINFO)))
     static constexpr bool writeback_writes_only_own_particle = false; /* coagulation claimant list and CBE step diagnostics append/observe host state serially */
 #else

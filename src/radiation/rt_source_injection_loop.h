@@ -357,6 +357,7 @@ static int rt_source_injection_packet_pair_body(const RtSrcLocalIn& local,
  * ========================================================================== */
 struct RtSrcInjectionSpec {
     static constexpr const char *loop_name = "rtsrcinjection";
+    static constexpr bool updates_neighbour_records = true;   /* the injected photons and momentum, atomically into the gas neighbours (nlr_spec_updates_neighbour_records) */
     static constexpr ModeBEvalOMP modeb_eval_omp = ModeBEvalOMP::EpsilonAtomic; /* EpsilonAtomic: radiation scatter atomic_add to Cj.Rad fields, Pj.Vel, Pj.dp; source-snapshot deltas never read back -> ulp */
 
     /* Search policy. Only sinks under RT_SINK_ANGLEWEIGHT_PHOTON_INJECTION can
