@@ -1365,7 +1365,9 @@ extern "C" int gizmo_particle_storage_needs_staged_mpi_receive(void)
 #if defined(KOKKOS_ENABLE_CUDA)
     return cuda_managed_memory_is_host_coherent() ? 0 : 1;
 #elif defined(KOKKOS_ENABLE_SYCL)
-    return 1;   /* Intel discrete GPUs: shared USM is migrated page by page, as CUDA managed memory on PCIe */
+    /* Intel discrete GPUs: shared USM is migrated page by page, as CUDA managed memory on PCIe; records in pinned host
+     * memory (particle_storage_in_sycl_host_usm) never move and take the receive directly. */
+    return particle_storage_in_sycl_host_usm() ? 0 : 1;
 #else
     return 0;
 #endif

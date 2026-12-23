@@ -794,8 +794,9 @@ extern "C" void  gizmo_gpu_device_cache_release(void);   /* the same at teardown
 extern "C" size_t gizmo_gpu_device_cache_bytes(void);    /* bytes kept for reuse (free on demand) */
 extern "C" void  gizmo_gpu_copy_staging_release(void);   /* releases that buffer (teardown) */
 extern "C" void  gizmo_gpu_copy_to_host(void *dst_host, const void *src_device, size_t nbytes);   /* host and device-only memory (waits for all device work first) */
-/* 1 when the particle storage is CUDA managed memory, which MPI must not receive into directly: such receives go
-   through host staging (MPI_Sendrecv_into_particle_storage, the ghost transport).  0 on HIP and host builds. */
+/* 1 when the particle storage is CUDA managed memory or SYCL shared memory, which MPI must not receive into directly:
+   such receives go through host staging (MPI_Sendrecv_into_particle_storage, the ghost transport).  0 on HIP and host
+   builds, and on SYCL builds whose records are in pinned host memory. */
 extern "C" int gizmo_particle_storage_needs_staged_mpi_receive(void);
 extern "C" int gizmo_particle_storage_device_reads_in_place(void);   /* 1 if device kernels can work on scattered particle records in place (coherent memory or device-preferred storage) */
 extern "C" int gizmo_particle_storage_is_host_resident(void);        /* 1 when particle storage is host-resident on a coherent CUDA GPU build (GPU_PARTICLE_STORAGE_IN_SYSTEM_MEMORY=1 or host-preferred managed placement) */
