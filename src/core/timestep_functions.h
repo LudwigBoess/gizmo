@@ -1239,6 +1239,7 @@ inline bool predict_neighbor_position(int i, struct particle_data *particles, st
 #include "../mesh/kernel.h"
 #include "../gravity/ags_functions.h"
 #include "predict_functions.h"
+#include "../declarations/multifluid_helpers.h"   /* FLUID_* IDs of IS_PARTICLE_DRAGVALID */
 #ifdef GIZMO_TIMESTEP_STELLAR_AGE_DEVICE
 #include "../galaxy_sf/stellar_evolution_functions.h"
 #endif
