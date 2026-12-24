@@ -3373,12 +3373,27 @@ struct NglNeighborsPoolSlot {
 };
 static NglNeighborsPoolSlot g_ngl_ngb_pool[NGL_NGB_POOL_SLOTS];
 
-/* Bounded 8-slot pointer-keyed SharedSpace pool for gnl->d_active, gnl->offsets,
+/* Bounded 8-slot pointer-keyed pool for gnl->d_active, gnl->offsets,
  * and host-staging query radii/positions (same 96 MiB total cap).
  * Eliminates thousands of raw cudaMallocManaged + fencing cudaFree calls per run. */
 static constexpr int    NGL_SHARED_POOL_SLOTS = 8;
 static constexpr size_t NGL_SHARED_POOL_MAX_BYTES = 96ULL * 1024ULL * 1024ULL;
 static NglNeighborsPoolSlot g_ngl_shared_pool[NGL_SHARED_POOL_SLOTS];
+
+/* The pool's buffers carry what the host and the device hand each other once per build: the active list and the query
+ * radii and positions the host writes, the row offsets the device scan writes; no kernel updates them atomically.  Where
+ * the particle records are in pinned host memory (gizmo_particle_storage_device_atomics_ok() == 0) the host writes these
+ * buffers at every build, and shared memory would then move back to the host page by page after each device use, so the
+ * pool is pinned host memory too.  Elsewhere it is shared memory. */
+static bool ngl_shared_pool_in_pinned_host(void) {return gizmo_particle_storage_device_atomics_ok() == 0;}
+static void *ngl_shared_pool_alloc(size_t bytes, const char *label)
+{
+    return ngl_shared_pool_in_pinned_host() ? gizmo_gpu_alloc_pinned_host(bytes, label) : ngl_alloc_shared(bytes, label);
+}
+static void ngl_shared_pool_free(void *p)
+{
+    if(ngl_shared_pool_in_pinned_host()) {gizmo_gpu_free_pinned_host(p);} else {Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(p);}
+}
 
 static size_t ngl_shared_pool_total_bytes(void)
 {
@@ -3414,11 +3429,11 @@ static void *ngl_shared_pool_acquire(size_t bytes, const char *label)
             if(other_bytes + grow > NGL_SHARED_POOL_MAX_BYTES) {grow = bytes;}
             if(other_bytes + grow <= NGL_SHARED_POOL_MAX_BYTES) {
                 if(g_ngl_shared_pool[idle].ptr) {
-                    Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(g_ngl_shared_pool[idle].ptr);
+                    ngl_shared_pool_free(g_ngl_shared_pool[idle].ptr);
                     g_ngl_shared_pool[idle].ptr = nullptr;
                     g_ngl_shared_pool[idle].cap = 0;
                 }
-                void *p = ngl_alloc_shared(grow, label);
+                void *p = ngl_shared_pool_alloc(grow, label);
                 if(p) {
                     g_ngl_shared_pool[idle].ptr = p;
                     g_ngl_shared_pool[idle].cap = grow;
@@ -3428,7 +3443,7 @@ static void *ngl_shared_pool_acquire(size_t bytes, const char *label)
             }
         }
     }
-    return ngl_alloc_shared(bytes, label);
+    return ngl_shared_pool_alloc(bytes, label);
 }
 
 static void ngl_shared_pool_release(void *p, bool unfenced)
@@ -3442,14 +3457,14 @@ static void ngl_shared_pool_release(void *p, bool unfenced)
             }
             g_ngl_shared_pool[s].in_use = 0;
             if(g_ngl_scratch_pool.closed) {
-                Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(p);
+                ngl_shared_pool_free(p);
                 g_ngl_shared_pool[s].ptr = nullptr;
                 g_ngl_shared_pool[s].cap = 0;
             }
             return;
         }
     }
-    Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(p);
+    ngl_shared_pool_free(p);
 }
 
 static int ngl_shared_pool_trim_if_idle(void)
@@ -3463,7 +3478,7 @@ static int ngl_shared_pool_trim_if_idle(void)
     catch(...) { return 0; }
     for(int s = 0; s < NGL_SHARED_POOL_SLOTS; s++) {
         if(!g_ngl_shared_pool[s].in_use && g_ngl_shared_pool[s].ptr) {
-            Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(g_ngl_shared_pool[s].ptr);
+            ngl_shared_pool_free(g_ngl_shared_pool[s].ptr);
             g_ngl_shared_pool[s].ptr = nullptr;
             g_ngl_shared_pool[s].cap = 0;
         }
