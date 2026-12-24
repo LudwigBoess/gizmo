@@ -1205,6 +1205,10 @@ extern "C" int gpu_particles_uvm_copy_bytes(void *dst, const void *src, size_t n
 #define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "TRANSPORT_SUBCYCLE"
 #elif defined(AGS_KERNELRADIUS_CALCULATION_IS_ACTIVE) && defined(CBE_NEIGHBOUR_CORRIDOR)
 #define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "adaptive gravitational softening on the CBE neighbour corridor (CBE_NEIGHBOUR_CORRIDOR)"
+#elif defined(HYDRO_EXPLICIT_SWEPT_VOLUME) && (NUMDIMS > 1)
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "HYDRO_EXPLICIT_SWEPT_VOLUME (cross-bin volume transfer into CellP[j].dVolume)"
+#elif defined(HYDRO_MESHLESS_FINITE_VOLUME) && HYDRO_REGULAR_GRID_CONSERVED_UPDATE
+#define PARTICLE_RECORDS_HOST_MEMORY_BLOCKER "the conserved update of HYDRO_REGULAR_GRID (pairwise mass, momentum and energy into CellP[j])"
 #endif
 
 static int particle_storage_in_sycl_host_usm(void)
