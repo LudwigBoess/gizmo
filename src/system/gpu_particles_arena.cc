@@ -1870,6 +1870,20 @@ extern "C" void gizmo_gpu_place_shared_device(void *p, size_t nbytes, const char
     gizmo_gpu_place_shared(p, nbytes, PARTICLE_STORAGE_PLACEMENT_DEVICE, what);
 }
 
+/* Whether a buffer the host writes or reads at most steps and the device only reads or stores into now and then is
+ * allocated as pinned host memory rather than as shared memory.  On SYCL builds (Intel GPUs) the runtime ignores placement
+ * hints, moves every shared allocation the host has written to the device at the next kernel launch, and moves device-
+ * resident pages back one at a time at the next host touch; pinned host memory never moves, and the device reads it across
+ * the bus.  It takes no device atomics.  Elsewhere a hint keeps shared memory where it is used. */
+extern "C" int gizmo_gpu_host_preferred_is_pinned(void)
+{
+#if defined(KOKKOS_ENABLE_SYCL)
+    return gizmo_gpu_default_space_is_host() ? 0 : 1;
+#else
+    return 0;
+#endif
+}
+
 /* Device blocks of a call's lifetime are reused instead of returned.  Each allocation and release costs host time on a GPU --
  * the runtime call, and for Kokkos a copy of the block's header to the device and a wait for it -- tens of times per step on
  * the steps whose device work is small (measured on Grace-Blackwell: ~9.5 ms of a 300 ms step).  A released block of up to

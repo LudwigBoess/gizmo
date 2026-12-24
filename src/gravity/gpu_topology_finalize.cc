@@ -22,6 +22,7 @@
 #include <new>
 #include <string>
 #include <type_traits>
+#include <unordered_set>
 
 #include "../declarations/gpu_all_mirror.h"
 #include "../declarations/allvars.h"
@@ -355,16 +356,47 @@ static int *g_gpu_father_live_ptr = NULL;
 #define GPU_TREE_STORAGE_PLACEMENT 0
 #endif
 
+/* Father and Nextnode, which the host tree update, the kicks and the host walks read or write at every step while the device
+ * only reads them or stores into them, are pinned host memory where shared memory would move to the device at every kernel
+ * launch and back at every host touch (gizmo_gpu_host_preferred_is_pinned), unless device placement was asked for
+ * (GPU_TREE_STORAGE_PLACEMENT == 2).  No device pass updates either atomically.  The pinned blocks are listed so each is
+ * released as what it is; the tree's allocations are made and released on the host's main thread. */
+static std::unordered_set<void *> g_tree_pinned_blocks;
+static int tree_index_arrays_pinned(void)
+{
+    return (GPU_TREE_STORAGE_PLACEMENT != 2) && gizmo_gpu_host_preferred_is_pinned();
+}
+static void *tree_alloc_pinned(size_t bytes, const char *label)
+{
+    if(bytes == 0) {return NULL;}
+    void *p = gizmo_gpu_alloc_pinned_host(bytes, label);
+    if(p) {
+        try {g_tree_pinned_blocks.insert(p);}
+        catch(const std::bad_alloc &) {gizmo_gpu_free_pinned_host(p); return NULL;}
+    }
+    return p;
+}
+/* 1 if p was one of the pinned tree blocks, which is now released */
+static int tree_free_if_pinned(void *p)
+{
+    const auto it = g_tree_pinned_blocks.find(p);
+    if(it == g_tree_pinned_blocks.end()) {return 0;}
+    g_tree_pinned_blocks.erase(it);
+    gizmo_gpu_free_pinned_host(p);
+    return 1;
+}
+
 extern "C" int *gpu_father_alloc(int tree_particle_slots)
 {
     size_t bytes = (size_t)tree_particle_slots * sizeof(int);
     if(bytes == 0) {return NULL;}
     /* NULL on exhaustion, so the caller's controlled-stop path (force_treeallocate)
        fires instead of a hard terminate. */
-    int *p = (int *) gizmo_gpu_alloc_shared(bytes, "tree_father");
+    int *p = tree_index_arrays_pinned() ? (int *) tree_alloc_pinned(bytes, "tree_father")
+                                        : (int *) gizmo_gpu_alloc_shared(bytes, "tree_father");
     if(p) {
         g_gpu_father_live_ptr = p;
-        gizmo_gpu_place_shared(p, bytes, GPU_TREE_STORAGE_PLACEMENT, "tree_father");
+        if(!tree_index_arrays_pinned()) {gizmo_gpu_place_shared(p, bytes, GPU_TREE_STORAGE_PLACEMENT, "tree_father");}
     }
     return p;
 }
@@ -373,7 +405,7 @@ extern "C" void gpu_father_free(int *p)
 {
     if(p) {
         if(p == g_gpu_father_live_ptr) {g_gpu_father_live_ptr = NULL;}
-        Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(p);
+        if(!tree_free_if_pinned(p)) {Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(p);}
     }
 }
 
@@ -586,6 +618,7 @@ extern "C" void *gpu_tree_alloc_bytes(size_t bytes, const char *label)
        Nextnode is read by every device gravity walk alongside the SoA mirror, so it
        takes GPU_TREE_STORAGE_PLACEMENT (0 = no hint by default, 2 = device-preferred on
        Horizon_GPU), matching the contract documented at gpu_tree_alloc_host_built_bytes(). */
+    if(label && strcmp(label, "tree_nextnode") == 0 && tree_index_arrays_pinned()) {return tree_alloc_pinned(bytes, label);}
     void *ptr = gizmo_gpu_alloc_shared(bytes, label ? label : "tree_alloc");
     shared_tracked_record(ptr, bytes);
     if(ptr && label && strcmp(label, "tree_nextnode") == 0) {
@@ -610,7 +643,7 @@ extern "C" void *gpu_tree_alloc_host_built_bytes(size_t bytes, const char *label
 
 extern "C" void gpu_tree_free_bytes(void *p)
 {
-    if(p) {gizmo_gpu_prepare_shared_for_free(p); Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(p);}
+    if(p && !tree_free_if_pinned(p)) {gizmo_gpu_prepare_shared_for_free(p); Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(p);}
 }
 
 extern "C" void gpu_tree_free_bytes_batch(void *const *ptrs, int count)
@@ -618,11 +651,11 @@ extern "C" void gpu_tree_free_bytes_batch(void *const *ptrs, int count)
     if(!ptrs || count <= 0) {return;}
     int any_prefetched = 0;
     for(int k = 0; k < count; k++) {
-        if(ptrs[k]) {any_prefetched |= gizmo_gpu_prepare_shared_for_free_async(ptrs[k]);}
+        if(ptrs[k] && !g_tree_pinned_blocks.count(ptrs[k])) {any_prefetched |= gizmo_gpu_prepare_shared_for_free_async(ptrs[k]);}
     }
     if(any_prefetched) {gizmo_gpu_prepare_shared_for_free_sync();}
     for(int k = 0; k < count; k++) {
-        if(ptrs[k]) {Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(ptrs[k]);}
+        if(ptrs[k] && !tree_free_if_pinned(ptrs[k])) {Kokkos::kokkos_free<GIZMO_KOKKOS_SHARED_SPACE>(ptrs[k]);}
     }
 }
 
