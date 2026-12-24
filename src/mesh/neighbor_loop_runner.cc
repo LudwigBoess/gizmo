@@ -4728,7 +4728,8 @@ static void run_mode_a(const neighbor_loop_args& args, const double *radii)
     int     *neighbors    = gnl.neighbors;
 
     /* Optional HBM read-only gas mirror when P/CellP live in CUDA coherent system
-     * memory (GPU_PARTICLE_STORAGE_IN_SYSTEM_MEMORY, e.g. Grace-Blackwell NVLink-C2C):
+     * memory (GPU_PARTICLE_STORAGE_IN_SYSTEM_MEMORY, e.g. Grace-Blackwell NVLink-C2C)
+     * or in pinned host memory on Intel GPUs (gizmo_particle_storage_in_pinned_host_memory):
      * streams live local gas [0, n_local_gas) and imported ghost [num_local, num_total)
      * slices into device HBM via Kokkos-portable 16-byte coalesced device copy when
      * active density and pair reuse amortize the copy. Inside a hydro corridor, the
@@ -4767,8 +4768,8 @@ static void run_mode_a(const neighbor_loop_args& args, const double *radii)
         constexpr int       NLR_HBM_MIRROR_MIN_ACTIVE = 16384;
         constexpr long long NLR_HBM_MIRROR_MAX_COPY_RATIO = 8;
         constexpr int64_t   NLR_HBM_MIRROR_MIN_PAIRS_PER_COPY = 12;
-        if(gizmo_particle_storage_is_host_resident() && P_gpu != nullptr && CellP_gpu != nullptr &&
-           args.num_total > 0 && N >= NLR_HBM_MIRROR_MIN_ACTIVE) {
+        if((gizmo_particle_storage_is_host_resident() || gizmo_particle_storage_in_pinned_host_memory()) &&
+           P_gpu != nullptr && CellP_gpu != nullptr && args.num_total > 0 && N >= NLR_HBM_MIRROR_MIN_ACTIVE) {
             const int g_loc = ghost_get_num_local();
             const int num_local = (g_loc > 0 && g_loc <= args.num_total) ? g_loc : args.num_total;
             const int n_local_gas = (N_gas > 0) ? ((N_gas < num_local) ? N_gas : num_local) : 0;

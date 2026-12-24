@@ -1229,6 +1229,13 @@ extern "C" int gizmo_particle_storage_device_atomics_ok(void)
     return particle_storage_in_sycl_host_usm() ? 0 : 1;
 }
 
+/* 1 when the particle records are pinned host memory (see above): device kernels read them across the host link, so a
+ * loop that reads the gas records many times can pay for a copy of them into device memory. */
+extern "C" int gizmo_particle_storage_in_pinned_host_memory(void)
+{
+    return particle_storage_in_sycl_host_usm();
+}
+
 /* Said once, at the first bulk allocation, on a SYCL build. */
 static void particle_storage_report_sycl_choice(int host_usm, size_t nbytes, const char *label)
 {
@@ -1413,7 +1420,9 @@ extern "C" int gizmo_particle_storage_is_host_resident(void)
      * pair-kernel speedup. On discrete GPUs over ~20 GB/s/GCD Infinity Fabric/PCIe,
      * copying full P+CellP 3x/corridor (~4.5 s) breaks even with the pair-kernel win
      * (-4.09 s, Frontier 8N job 6155889), so full-struct mirroring stays gated to
-     * coherent host-resident storage. */
+     * coherent host-resident storage. Intel GPU builds, whose records are pinned host
+     * memory, mirror through gizmo_particle_storage_in_pinned_host_memory: their pair
+     * kernels would otherwise read the records across the link, not from device memory. */
     return 1;
 #elif defined(KOKKOS_ENABLE_CUDA)
     if(!cuda_managed_memory_is_host_coherent()) {return 0;}

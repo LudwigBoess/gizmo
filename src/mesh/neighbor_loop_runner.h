@@ -557,10 +557,11 @@ inline constexpr bool nlr_spec_modeb_allow_self_overlap_v =
     nlr_spec_modeb_allow_self_overlap_opt<Spec>::value;
 
 /* Opt-in Mode-A read-only HBM gas mirror: when true and particle storage is
- * confirmed host-resident on a GPU build (CUDA system memory or confirmed HOST
- * managed placement), run_mode_a may stage the live gas slices of P[] and CellP[]
- * into device HBM for the duration of the pair kernel while keeping ctx.P_write
- * bound to canonical P[] for any side-channel particle writes (e.g. wakeup). */
+ * confirmed host-resident on a GPU build (CUDA system memory, confirmed HOST
+ * managed placement, or pinned host memory on Intel GPUs), run_mode_a may stage
+ * the live gas slices of P[] and CellP[] into device HBM for the duration of the
+ * pair kernel while keeping ctx.P_write bound to canonical P[] for any
+ * side-channel particle writes (e.g. wakeup). */
 enum class ModeAHbmMirrorPatch : int {
     Full           = 0,  /* refresh both P[] and CellP[] slices into HBM */
     MhdCgIter      = 1,  /* reuse P[] and CellP[] in HBM; patch only MHD-CG between-iter fields */
