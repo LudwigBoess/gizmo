@@ -21,6 +21,7 @@
 #define GIZMO_GPU_DISPATCH_TEMPLATES_H
 
 
+#include <cstdio>
 #include <stdexcept>
 #include <utility>
 #include <type_traits>
@@ -253,8 +254,10 @@ inline constexpr bool gizmo_gpu_default_space_is_host()
  * a failure.  Created once and kept; destroyed before Kokkos is finalized.
  * An event made with create_timed() also carries a timestamp, for the optional cpu.txt timing breakdown only:
  * elapsed_seconds(start, stop) is the device time between two such events once both are complete (negative if the
- * runtime refused).  error_pending() says whether the runtime holds an error it has not yet reported, without clearing it:
- * the timing code never clears an error, it stops the run on any failure of its own calls.
+ * runtime refused); describe_pair(start, stop) says what the runtime reported for a refused pair, and
+ * timestamp_wrap_seconds() the period after which the device timestamps wrap (0 if unknown, -1 if they do not).
+ * error_pending() says whether the runtime holds an error it has not yet reported, without clearing it: the timing
+ * code never clears an error, it stops the run on any failure of its own calls.
  *
  * This is the one place GIZMO calls the CUDA / HIP / SYCL runtime directly: Kokkos has no portable query of whether an
  * instance's work has finished, only a blocking fence.  It covers completion and that optional timing --
@@ -295,6 +298,10 @@ struct GizmoGpuEvent {
     static double elapsed_seconds(const GizmoGpuEvent &start, const GizmoGpuEvent &stop) {
         float ms = 0; return (cudaEventElapsedTime(&ms, start.event, stop.event) == cudaSuccess) ? 1.0e-3 * ms : -1.0;
     }
+    static void describe_pair(const GizmoGpuEvent &start, const GizmoGpuEvent &stop, char *buf, size_t n) {
+        float ms = 0; snprintf(buf, n, "cudaEventElapsedTime: %s", cudaGetErrorString(cudaEventElapsedTime(&ms, start.event, stop.event)));
+    }
+    static double timestamp_wrap_seconds() {return -1.0;}
 #elif defined(KOKKOS_ENABLE_HIP)
     hipEvent_t event = nullptr;
     int create() {return (hipEventCreateWithFlags(&event, hipEventDisableTiming) == hipSuccess) ? 0 : 1;}
@@ -313,6 +320,10 @@ struct GizmoGpuEvent {
     static double elapsed_seconds(const GizmoGpuEvent &start, const GizmoGpuEvent &stop) {
         float ms = 0; return (hipEventElapsedTime(&ms, start.event, stop.event) == hipSuccess) ? 1.0e-3 * ms : -1.0;
     }
+    static void describe_pair(const GizmoGpuEvent &start, const GizmoGpuEvent &stop, char *buf, size_t n) {
+        float ms = 0; snprintf(buf, n, "hipEventElapsedTime: %s", hipGetErrorString(hipEventElapsedTime(&ms, start.event, stop.event)));
+    }
+    static double timestamp_wrap_seconds() {return -1.0;}
 #elif defined(KOKKOS_ENABLE_SYCL)
     /* A barrier marks the point in the instance's in-order queue; a timed event is a profiling tag
        instead, which carries a device timestamp although Kokkos makes its queues without profiling.
@@ -371,6 +382,16 @@ struct GizmoGpuEvent {
             return (wrap > t0) ? 1.0e-9 * (double)(wrap - t0 + t1) : -1.0;   /* the counter wrapped once between the two */
         } catch(const sycl::exception &) {return -1.0;}
     }
+    static void describe_pair(const GizmoGpuEvent &start, const GizmoGpuEvent &stop, char *buf, size_t n) {
+        if(!start.event || !stop.event) {snprintf(buf, n, "a timing event of the pair was never recorded"); return;}
+        try {
+            const uint64_t t0 = start.event->get_profiling_info<sycl::info::event_profiling::command_end>();
+            const uint64_t t1 = stop.event->get_profiling_info<sycl::info::event_profiling::command_end>();
+            snprintf(buf, n, "start %llu ns, stop %llu ns, timestamp wrap %llu ns", (unsigned long long) t0, (unsigned long long) t1,
+                     (unsigned long long) timestamp_wrap_ns());
+        } catch(const sycl::exception &e) {snprintf(buf, n, "reading the timestamps: %s", e.what());}
+    }
+    static double timestamp_wrap_seconds() {return 1.0e-9 * (double) timestamp_wrap_ns();}
 #else
     int create() {return 0;}
     int record(const Kokkos::DefaultExecutionSpace &) {return 0;}
@@ -380,6 +401,8 @@ struct GizmoGpuEvent {
     int create_timed() {return 0;}
     static int error_pending() {return 0;}
     static double elapsed_seconds(const GizmoGpuEvent &, const GizmoGpuEvent &) {return 0.0;}
+    static void describe_pair(const GizmoGpuEvent &, const GizmoGpuEvent &, char *buf, size_t n) {snprintf(buf, n, "host backend");}
+    static double timestamp_wrap_seconds() {return -1.0;}
 #endif
 };
 

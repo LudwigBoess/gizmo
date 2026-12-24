@@ -106,7 +106,12 @@ static void tb_harvest_locked(void)
         if(!s.refused)
         {
             const double dt = GizmoGpuEvent::elapsed_seconds(s.start, s.stop);
-            if(!(dt >= 0)) {TB_EVENT_FAILED("time read");}
+            if(!(dt >= 0)) {
+                char why[256], msg[384];
+                GizmoGpuEvent::describe_pair(s.start, s.stop, why, sizeof(why));
+                snprintf(msg, sizeof(msg), "REVIEWED_HARD_MID_PROTOCOL: a device timing event time read failed (%s)", why);
+                gizmo_fatal_hard_exit_reviewed(90009005, msg, __FILE__, __LINE__, __FUNCTION__);
+            }
             tb_step[s.bucket][TIMING_BREAKDOWN_GPU] += dt;
         } else {tb_untimed++;}   /* left untimed because an error was pending at its end; that error is the launch check's */
         tb_slot_head = (tb_slot_head + 1) % TB_SLOTS; tb_slot_count--;
@@ -328,6 +333,10 @@ void timing_breakdown_end_step(double *step)
     {
         printf("OUTPUT_TIMING_BREAKDOWN: device kernels timed with events in their queues; threaded host time from %s\n",
                tb_ompt_active ? "OpenMP regions (OMPT)" : "Kokkos OpenMP-backend dispatches only (the OpenMP runtime offers no OMPT)");
+        const double wrap = GizmoGpuEvent::timestamp_wrap_seconds();
+        if(wrap > 0) {printf("OUTPUT_TIMING_BREAKDOWN: the device timestamps wrap every %.3f s\n", wrap);}
+        else if(wrap == 0) {printf("OUTPUT_TIMING_BREAKDOWN: the period after which the device timestamps wrap is unknown; a kernel timed "
+                                   "across a wrap stops the run\n");}
         source_reported = 1;
     }
     if(ThisTask == 0 && tb_untimed > 2 * untimed_reported + 100)
