@@ -30,7 +30,7 @@
 #include "../math_types/mat3.h"
 
 #ifndef KOKKOS_INLINE_FUNCTION
-#if defined(GIZMO_GPU_COMPILER)
+#if defined(GIZMO_GPU_COMPILER) && !defined(SYCL_LANGUAGE_VERSION)   /* SYCL has no execution-space annotations */
 #define KOKKOS_INLINE_FUNCTION __host__ __device__ inline
 #else
 #define KOKKOS_INLINE_FUNCTION inline
